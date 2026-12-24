@@ -22,6 +22,8 @@ The language model picks a mission type and a flight pattern, so the same senten
 
 ## Tips
 
+The first two need a language model. The simulated drone in the page only knows its templates and "grid pattern", "spiral search" and the like.
+
 - Name the pattern if you care which one is flown.
 - Give an altitude or a size in metres: "stay at 40 meters", "within 100 meters".
 - Every mission is flown around home. Addresses, coordinates and landmarks end up in the target text but do not move the drone.

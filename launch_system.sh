@@ -2,6 +2,7 @@
 # Launch script for SkyScout system
 
 echo "Starting SkyScout drone control system..."
+cd "$(dirname "$0")" || exit 1
 
 # Function to cleanup on exit
 cleanup() {

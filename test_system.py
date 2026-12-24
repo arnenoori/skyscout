@@ -77,8 +77,9 @@ def main():
     rclpy.init()
     tester = SystemTester()
 
-    # Send command after a short delay
-    time.sleep(1.0)
+    # A sentence sent before anybody listens is lost
+    while tester.command_pub.get_subscription_count() == 0:
+        time.sleep(0.1)
     tester.send_command(command)
 
     print(f"\nSent command: '{command}'")
