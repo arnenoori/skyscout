@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import type { MissionPlan, Position } from '../src/lib/drone/types.ts';
-import { planFromSentence } from '../src/lib/simulator/missions.ts';
+import { planFromSentence, TEMPLATES } from '../src/lib/simulator/missions.ts';
 import { Simulator } from '../src/lib/simulator/simulator.ts';
 
 let simulator: Simulator;
@@ -223,4 +223,26 @@ test('a battery level that is not a number changes nothing', () => {
     fly(0.1);
   }
   assert.ok(battery > before - 1 && battery <= before);
+});
+
+test('one battery is enough for every template', () => {
+  for (const { name, keywords } of TEMPLATES) {
+    const [keyword] = /[a-z0-9]+/i.exec(keywords.source.slice(3))!;
+    assert.equal(planFromSentence(keyword).matched_template, name);
+    say(keyword);
+    fly(900);
+    assert.equal(statuses.at(-1)!.state, 'COMPLETED', name);
+  }
+});
+
+test('the simulator says when a stop was, as command_interface does', () => {
+  const seen: number[] = [];
+  simulator.subscribe('/emergency_stop', '', (m) =>
+    seen.push((m as { data: number }).data)
+  );
+  simulator.subscribe('/mission_plan', '', (m) =>
+    seen.push(JSON.parse((m as { data: string }).data).sent_at)
+  );
+  for (const text of ['Count cars', 'EMERGENCY STOP', 'Count cars']) say(text);
+  assert.deepEqual(seen, [1, 2, 3]);
 });

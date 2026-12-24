@@ -49,6 +49,13 @@ class FlyThePatternTest(FlightTest):
         self.assertEqual(self.status()["state"], "COMPLETED")
         self.assertFalse(self.bridge.drone.is_armed)
 
+    def test_one_battery_is_enough_for_every_template(self):
+        for name in MissionTemplates.list_templates():
+            with self.subTest(template=name):
+                self.start()
+                self.fly(MissionTemplates.get_template(name), 900)
+                self.assertEqual(self.status()["state"], "COMPLETED")
+
     def test_waypoints_wait_for_the_takeoff_altitude(self):
         self.fly(plan("circle", altitude=60), 20)
         self.assertEqual(self.waypoints_sent(), 0)
