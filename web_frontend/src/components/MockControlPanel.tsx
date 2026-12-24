@@ -1,7 +1,13 @@
 'use client';
 
 import React from 'react';
-import { AlertTriangle, Battery, Navigation2, Wind } from 'lucide-react';
+import {
+  AlertTriangle,
+  Battery,
+  BatteryFull,
+  Navigation2,
+  Wind,
+} from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useDrone, useDroneController } from '@/lib/drone/drone-context';
@@ -34,6 +40,16 @@ export function MockControlPanel() {
           >
             <Battery className="h-4 w-4 mr-2" />
             Low Battery
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => simulate('BATTERY:100')}
+            disabled={!connected}
+            className="justify-start"
+          >
+            <BatteryFull className="h-4 w-4 mr-2" />
+            Full Battery
           </Button>
           <Button
             variant="outline"
