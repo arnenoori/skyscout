@@ -70,11 +70,17 @@ class LLMAgentNode(Node):
 
     def command_callback(self, msg):
         """Process natural language command and convert to structured mission plan."""
-        self.get_logger().info(f"Processing command: {msg.data}")
+        try:
+            sentence = json.loads(msg.data)
+            command, sent_at = sentence["text"], float(sentence["sent_at"])
+        except (ValueError, TypeError, KeyError):
+            self.get_logger().error("Not from command_interface. Use /web_command")
+            return
+        self.get_logger().info(f"Processing command: {command}")
 
         if not self.llm_client:
             self.get_logger().error("LLM client not initialized, using default mission")
-            mission_plan = default_mission(msg.data)
+            mission_plan = default_mission(command)
         else:
             try:
                 # Update context with current time
@@ -85,7 +91,7 @@ class LLMAgentNode(Node):
 
                 # Generate mission plan using LLM
                 mission_plan = self.llm_client.generate_mission_plan(
-                    msg.data, self.flight_context
+                    command, self.flight_context
                 )
                 self.get_logger().info(
                     f"Generated mission: {mission_plan.mission_type} - {mission_plan.target_description}"
@@ -93,10 +99,14 @@ class LLMAgentNode(Node):
 
             except Exception as e:
                 self.get_logger().error(f"Error generating mission plan: {e}")
-                mission_plan = default_mission(msg.data)
+                mission_plan = default_mission(command)
 
         # Convert to dict and publish
         mission_dict = mission_plan.model_dump()
+        # The planner refuses a plan for a sentence older than an emergency stop
+        mission_dict["sent_at"] = sent_at
+        # For the dashboard, which knows the words but not the time
+        mission_dict["command"] = command
         mission_msg = String()
         mission_msg.data = json.dumps(mission_dict, indent=2)
         self.mission_publisher.publish(mission_msg)

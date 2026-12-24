@@ -141,10 +141,10 @@ class MockDrone:
             self.battery_percent -= self.battery_drain_rate * dt
             self.battery_percent = max(0, self.battery_percent)
 
-            # Check for low battery RTL
-            if (
-                self.battery_percent < self.rtl_battery_threshold
-                and self.mode != DroneMode.RTL
+            # Check for low battery RTL, unless it is already on its way down
+            if self.battery_percent < self.rtl_battery_threshold and self.mode not in (
+                DroneMode.RTL,
+                DroneMode.LAND,
             ):
                 self.return_to_launch()
 
@@ -263,6 +263,10 @@ class MockDrone:
             if value == "STRONG":
                 # Could add position drift here
                 pass
-        elif scenario == "OBSTACLE" and value == "AHEAD":
-            # Stop movement
+        elif (
+            scenario == "OBSTACLE"
+            and value == "AHEAD"
+            and self.mode not in (DroneMode.LAND, DroneMode.RTL)
+        ):
+            # Stop movement, but never hang in the air on the way down
             self.target_reached = True

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 
 import json
+import math
 
 import rclpy
 from geometry_msgs.msg import Point
 from rclpy.node import Node
-from std_msgs.msg import Bool, Float32, String
+from std_msgs.msg import Bool, Float32, Float64, String
 from std_srvs.srv import SetBool
 
 from .mock_drone import MockDrone
@@ -66,6 +67,16 @@ class NavigationBridgeNode(Node):
             String, "navigation/simulate", self.simulate_callback, 10
         )
 
+        # Both messages are times. A mission only clears an older stop.
+        self.stopped = False
+        self.stopped_at = -math.inf
+        self.stop_subscriber = self.create_subscription(
+            Float64, "emergency_stop", self.stop_callback, 10
+        )
+        self.start_subscriber = self.create_subscription(
+            Float64, "navigation/start_mission", self.start_callback, 10
+        )
+
         # Create publishers
         self.position_publisher = self.create_publisher(
             Point, "navigation/current_position", 10
@@ -93,8 +104,32 @@ class NavigationBridgeNode(Node):
 
         self.get_logger().info("Navigation Bridge initialized")
 
+    def stop_callback(self, msg):
+        """Land now and refuse flight commands until a newer mission starts."""
+        self.get_logger().warn("Emergency stop, landing")
+        self.stopped = True
+        self.stopped_at = msg.data
+        self.drone.land()
+        self.publish_status({"action": "emergency_stop"})
+
+    def start_callback(self, msg):
+        """A new mission. The message is when its sentence was sent."""
+        if msg.data > self.stopped_at:
+            self.stopped = False
+
+    def _refused(self, command):
+        """Refuse a late command from the mission that was stopped."""
+        if self.stopped:
+            self.publish_status(
+                {"action": f"{command}_rejected", "reason": "emergency_stop"}
+            )
+        return self.stopped
+
     def waypoint_callback(self, msg):
         """Handle waypoint navigation commands."""
+        if self._refused("waypoint"):
+            return
+
         self.get_logger().info(f"Received waypoint: x={msg.x}, y={msg.y}, z={msg.z}")
 
         # Convert local coordinates to GPS (simplified)
@@ -124,6 +159,9 @@ class NavigationBridgeNode(Node):
 
     def arm_callback(self, msg):
         """Handle arm/disarm commands."""
+        if msg.data and self._refused("arm"):
+            return
+
         if msg.data:
             self.get_logger().info("Arming drone")
             success = self.drone.arm()
@@ -155,6 +193,9 @@ class NavigationBridgeNode(Node):
 
     def takeoff_callback(self, msg):
         """Handle takeoff command."""
+        if self._refused("takeoff"):
+            return
+
         altitude = msg.data
         self.get_logger().info(f"Taking off to {altitude}m")
 
