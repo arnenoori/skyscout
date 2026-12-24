@@ -35,6 +35,7 @@ export interface DroneLink {
     messageType: string,
     onMessage: (message: unknown) => void
   ): void;
+  /** Rejects when no answer comes back, which is not the same as a refusal. */
   setMock(mock: boolean): Promise<{ success: boolean; message: string }>;
   close(): void;
 }
