@@ -186,17 +186,30 @@ test('stop goes out while a command is still waiting', () => {
 
 test('a plan from before the stop does not come back to life', () => {
   const drone = connectDrone();
+  const plan = (command: string, sent_at: number) =>
+    drone.reportJson('/mission_plan', { command, sent_at });
   controller.sendCommand('Count cars');
   controller.emergencyStop();
-  drone.reportJson('/mission_plan', { command: 'Count cars' });
+  // It can arrive before the drone has said when the stop was.
+  plan('Count cars', 1);
   assert.equal(controller.getState().plan, null);
 
-  controller.sendCommand('Inspect the roof');
-  drone.reportJson('/mission_plan', { command: 'Count cars' });
+  drone.report('/emergency_stop', { data: 2 });
+  controller.sendCommand('Count cars');
+  plan('Count cars', 1);
   assert.equal(controller.getState().plan, null);
-  assert.equal(controller.getState().pendingCommand, 'Inspect the roof');
-  drone.reportJson('/mission_plan', { command: 'Inspect the roof' });
+  assert.equal(controller.getState().pendingCommand, 'Count cars');
+  plan('Count cars', 3);
+  assert.equal(controller.getState().plan?.sent_at, 3);
   assert.equal(controller.getState().pendingCommand, null);
+});
+
+test("after a stop, another client's new mission is shown", () => {
+  const drone = connectDrone();
+  controller.emergencyStop();
+  drone.report('/emergency_stop', { data: 2 });
+  drone.reportJson('/mission_plan', { command: 'Inspect', sent_at: 3 });
+  assert.equal(controller.getState().plan?.sent_at, 3);
 });
 
 test('a typed stop is the stop, not a mission', () => {

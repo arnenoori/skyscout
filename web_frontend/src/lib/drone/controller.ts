@@ -63,9 +63,11 @@ export class DroneController {
   /** Goes up with every connection, so events from an older one are ignored. */
   #session = 0;
   #failedAttempts = 0;
-  /** After a stop, only the plan for a newer command counts. */
-  #isStopped = false;
-  #commandSinceStop: string | null = null;
+  /**
+   * When the last stop was, on the drone's clock. A plan for an older sentence
+   * does not count. Infinity until the drone has answered our own stop.
+   */
+  #stoppedAt = -Infinity;
   /** Once a ROS server has answered, its drone is never swapped for another. */
   #hasMetRos = false;
   #retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -131,15 +133,13 @@ export class DroneController {
           'No plan came back after 30 seconds. Check that the LLM agent is running, then send it again.',
       });
     }, PLAN_TIMEOUT_MS);
-    this.#commandSinceStop = text;
     this.#publish(text);
     return true;
   };
 
   emergencyStop = () => {
+    if (this.#link) this.#stoppedAt = Infinity;
     if (!this.#publish('EMERGENCY STOP')) return false;
-    this.#isStopped = true;
-    this.#commandSinceStop = null;
     clearTimeout(this.#planTimer);
     this.#set({ pendingCommand: null, commandError: null });
     return true;
@@ -191,12 +191,8 @@ export class DroneController {
 
   /** The planner ignores such a plan too, so it must not look active here. */
   #isFromBeforeStop(plan: Record<string, unknown>) {
-    if (!this.#isStopped) return false;
-    if (this.#commandSinceStop === null) return true;
-    return (
-      typeof plan.command === 'string' &&
-      plan.command !== this.#commandSinceStop
-    );
+    const sentAt = typeof plan.sent_at === 'number' ? plan.sent_at : 0;
+    return sentAt <= this.#stoppedAt;
   }
 
   #dropLink() {
@@ -229,6 +225,7 @@ export class DroneController {
         }
         this.#link = link;
         this.#failedAttempts = 0;
+        this.#stoppedAt = -Infinity;
         if (source === 'ros') this.#hasMetRos = true;
         // Another drone starts with a clean map, and in the page it is always
         // another one.
@@ -317,10 +314,13 @@ export class DroneController {
       });
     });
 
+    on('/emergency_stop', 'std_msgs/Float64', (message) => {
+      this.#stoppedAt = (message as { data: number }).data;
+    });
+
     on('/mission_plan', 'std_msgs/String', (message) => {
       const plan = parseJson(message);
       if (!plan || this.#isFromBeforeStop(plan)) return;
-      this.#isStopped = false;
       // A late plan for an older command does not end the wait for this one.
       const lastCommand = this.#state.commands.at(-1)?.text;
       const isAwaited =

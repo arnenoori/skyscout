@@ -16,7 +16,8 @@ type Mission =
 /**
  * A drone inside the browser, for when no ROS server answers. It speaks the
  * same topics as rosbridge and follows mission_planner and navigation_bridge.
- * The one difference: sentences are matched by keywords, not a language model.
+ * The differences: sentences are matched by keywords, not a language model, and
+ * a landed drone gets a full battery.
  */
 export class Simulator implements DroneLink {
   #drone = new MockDrone();
@@ -25,6 +26,8 @@ export class Simulator implements DroneLink {
   #reportedMode = this.#drone.mode;
   #untilNextStep = 1;
   #stalledFor = 0;
+  /** Tells a stop and a sentence apart by age, as in command_interface. */
+  #clock = 0;
   #timer: ReturnType<typeof setInterval> | undefined;
 
   start() {
@@ -92,12 +95,13 @@ export class Simulator implements DroneLink {
     if (!drone.armed) drone.battery = 100;
 
     const plan = planFromSentence(sentence);
-    this.#emitJson('/mission_plan', plan);
+    this.#emitJson('/mission_plan', { ...plan, sent_at: ++this.#clock });
     this.#mission = { state: 'PLANNING', plan };
     this.#report('PLANNING', 'Mission accepted, beginning planning');
   }
 
   #stop() {
+    this.#emit('/emergency_stop', { data: ++this.#clock });
     if (this.#drone.armed) {
       this.#abort('Emergency stop, landing now');
       this.#drone.land();
