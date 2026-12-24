@@ -1,6 +1,6 @@
-# Hardware Setup Guide
+# Hardware setup
 
-Basic setup instructions for SkyScout hardware components.
+**SkyScout cannot fly this hardware yet.** There is no MAVLink code, so the software always flies the mock drone. These are the parts and the wiring it is planned for.
 
 ## Required Components
 
@@ -17,7 +17,7 @@ Basic setup instructions for SkyScout hardware components.
 ### 1. Raspberry Pi Setup
 
 ```bash
-# Flash Ubuntu Server 22.04 to SD card
+# Flash Ubuntu Server 24.04 to SD card
 # Enable SSH and configure WiFi
 
 # After boot, install basics:
@@ -76,12 +76,12 @@ sudo nmtui  # Configure network
 
 ## Pre-flight Checklist
 
-1. ✅ All connections secure
-2. ✅ GPS has clear sky view
-3. ✅ Camera detected by system
-4. ✅ RC transmitter bound and tested
-5. ✅ Battery voltage checked
-6. ✅ Props installed correctly
+1. All connections secure
+2. GPS has clear sky view
+3. Camera detected by system
+4. RC transmitter bound and tested
+5. Battery voltage checked
+6. Props installed correctly
 
 ## Troubleshooting
 
