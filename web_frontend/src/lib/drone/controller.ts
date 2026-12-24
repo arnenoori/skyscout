@@ -23,6 +23,7 @@ const NO_CONTACT = {
 
 export const INITIAL_STATE: DroneState = {
   link: 'connecting',
+  source: 'ros',
   mode: 'mock',
   modeNotice: null,
   ...NO_CONTACT,
@@ -35,7 +36,8 @@ export const INITIAL_STATE: DroneState = {
 };
 
 interface ControllerOptions {
-  openLink: (events: LinkEvents) => void;
+  openRos: (events: LinkEvents) => void;
+  openSimulator: (events: LinkEvents) => void;
   loadMode: () => ConnectionMode;
   saveMode: (mode: ConnectionMode) => void;
 }
@@ -64,6 +66,8 @@ export class DroneController {
   /** After a stop, only the plan for a newer command counts. */
   #isStopped = false;
   #commandSinceStop: string | null = null;
+  /** Once a ROS server has answered, its drone is never swapped for another. */
+  #hasMetRos = false;
   #retryTimer: ReturnType<typeof setTimeout> | undefined;
   #planTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -83,7 +87,13 @@ export class DroneController {
   connect = () => {
     this.#failedAttempts = 0;
     this.#set({ link: 'connecting' });
-    this.#open();
+    this.#open('ros');
+  };
+
+  /** Leaves ROS alone and flies the drone inside this page. */
+  flySimulator = () => {
+    this.#hasMetRos = false;
+    this.#open('browser');
   };
 
   disconnect = () => {
@@ -96,9 +106,12 @@ export class DroneController {
     // Nobody who types "stop" wants a mission planned for it.
     if (TYPED_STOP.test(text)) return this.emergencyStop();
 
-    if (!this.#publish(text)) return false;
-    this.#commandSinceStop = text;
+    if (!this.#link) {
+      this.#reportNotSent();
+      return false;
+    }
 
+    // Wait first, then send: the simulator answers before publish returns.
     const { commands } = this.#state;
     this.#set({
       commands: [
@@ -116,6 +129,8 @@ export class DroneController {
           'No plan came back after 30 seconds. Check that the LLM agent is running, then send it again.',
       });
     }, PLAN_TIMEOUT_MS);
+    this.#commandSinceStop = text;
+    this.#publish(text);
     return true;
   };
 
@@ -151,13 +166,17 @@ export class DroneController {
 
   #publish(data: string) {
     if (!this.#link) {
-      this.#set({
-        commandError: 'Not sent: there is no connection to the drone.',
-      });
+      this.#reportNotSent();
       return false;
     }
     this.#link.publish('/web_command', data);
     return true;
+  }
+
+  #reportNotSent() {
+    this.#set({
+      commandError: 'Not sent: there is no connection to the drone.',
+    });
   }
 
   /** The planner ignores such a plan too, so it must not look active here. */
@@ -185,12 +204,14 @@ export class DroneController {
     });
   }
 
-  #open() {
+  #open(source: DroneState['source']) {
     this.#session += 1;
     this.#dropLink();
     const session = this.#session;
 
-    this.#options.openLink({
+    const openLink =
+      source === 'ros' ? this.#options.openRos : this.#options.openSimulator;
+    openLink({
       onOpen: (link) => {
         if (session !== this.#session) {
           link.close();
@@ -198,19 +219,33 @@ export class DroneController {
         }
         this.#link = link;
         this.#failedAttempts = 0;
-        this.#set({ link: 'connected' });
+        if (source === 'ros') this.#hasMetRos = true;
+        // Another drone starts with a clean map, and in the page it is always
+        // another one.
+        const isSameDrone = source === 'ros' && this.#state.source === 'ros';
+        this.#set({
+          link: 'connected',
+          source,
+          ...(!isSameDrone && { plan: null, waypoints: [], trail: [] }),
+        });
         this.#listen(link, session);
-        void this.setMode(this.#options.loadMode());
+        // The drone in the page is never real, whatever was flying before.
+        if (source === 'browser') this.#set({ mode: 'mock', modeNotice: null });
+        else void this.setMode(this.#options.loadMode());
       },
       onClose: () => {
         if (session !== this.#session) return;
         this.#session += 1;
         this.#link = null;
         this.#dropLink();
+        if (!this.#hasMetRos) {
+          this.#open('browser');
+          return;
+        }
         this.#set({ link: 'retrying' });
         const delay = Math.min(1000 * 2 ** this.#failedAttempts, MAX_RETRY_MS);
         this.#failedAttempts += 1;
-        this.#retryTimer = setTimeout(() => this.#open(), delay);
+        this.#retryTimer = setTimeout(() => this.#open('ros'), delay);
       },
     });
   }

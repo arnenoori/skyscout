@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { DroneController, INITIAL_STATE } from './controller';
+import { openSimulator } from '../simulator/simulator';
 import { openRosbridge } from './rosbridge';
 import type { DroneState } from './types';
 
@@ -18,7 +19,8 @@ const DroneContext = createContext<DroneController | null>(null);
 
 function createController() {
   return new DroneController({
-    openLink: openRosbridge,
+    openRos: openRosbridge,
+    openSimulator,
     loadMode: () =>
       localStorage.getItem(MODE_KEY) === 'real' ? 'real' : 'mock',
     saveMode: (mode) => localStorage.setItem(MODE_KEY, mode),
