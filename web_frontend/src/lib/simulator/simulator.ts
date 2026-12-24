@@ -114,8 +114,8 @@ export class Simulator implements DroneLink {
     const [, scenario, value] = text.split(':');
     const drone = this.#drone;
     if (scenario === 'BATTERY') {
-      const level = parseFloat(value);
-      if (!Number.isNaN(level)) {
+      const level = Number(value);
+      if (value?.trim() && !Number.isNaN(level)) {
         drone.battery = Math.max(0, Math.min(100, level));
       }
     } else if (scenario === 'GPS' && drone.armed) {

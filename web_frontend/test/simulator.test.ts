@@ -217,6 +217,7 @@ test('a battery level that is not a number changes nothing', () => {
   for (const typed of [
     'SIMULATE:BATTERY',
     'SIMULATE:BATTERY:',
+    'SIMULATE:BATTERY:15%',
     'SIMULATE:BATTERY:abc',
   ]) {
     say(typed);
