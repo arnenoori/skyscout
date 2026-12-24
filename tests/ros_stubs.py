@@ -38,6 +38,7 @@ def _message(name, **fields):
 String = _message("String", data="")
 Bool = _message("Bool", data=False)
 Float32 = _message("Float32", data=0.0)
+Float64 = _message("Float64", data=0.0)
 Point = _message("Point", x=0.0, y=0.0, z=0.0)
 Detection2DArray = _message("Detection2DArray", detections=[])
 
@@ -202,7 +203,7 @@ def install():
     _module("rclpy")
     _module("rclpy.node", Node=Node)
     _module("std_msgs")
-    _module("std_msgs.msg", String=String, Bool=Bool, Float32=Float32)
+    _module("std_msgs.msg", String=String, Bool=Bool, Float32=Float32, Float64=Float64)
     _module("std_srvs")
     _module("std_srvs.srv", SetBool=SetBool)
     _module("geometry_msgs")

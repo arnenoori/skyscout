@@ -7,7 +7,7 @@ import math
 import rclpy
 from geometry_msgs.msg import Point
 from rclpy.node import Node
-from std_msgs.msg import Bool, Float32, String
+from std_msgs.msg import Bool, Float32, Float64, String
 from vision_msgs.msg import Detection2DArray
 
 
@@ -52,6 +52,7 @@ class MissionPlannerNode(Node):
         self.waypoints = []
         self.current_waypoint_index = 0
         self.detected_objects = []
+        self.stopped_at = -math.inf
 
         # Create subscribers
         self.mission_subscriber = self.create_subscription(
@@ -62,7 +63,15 @@ class MissionPlannerNode(Node):
             Detection2DArray, "detected_objects", self.detection_callback, 10
         )
 
+        self.stop_subscriber = self.create_subscription(
+            Float64, "emergency_stop", self.stop_callback, 10
+        )
+
         # Create publishers
+        self.start_publisher = self.create_publisher(
+            Float64, "navigation/start_mission", 10
+        )
+
         self.waypoint_publisher = self.create_publisher(
             Point, "navigation/waypoint", 10
         )
@@ -84,21 +93,42 @@ class MissionPlannerNode(Node):
 
         self.get_logger().info("Mission Planner Node initialized")
 
+    def stop_callback(self, msg):
+        """Drop the mission. The navigation bridge lands the drone.
+
+        The message is the time of the stop. Plans carry the time their sentence
+        was sent, so a slow plan for an older sentence cannot take off, whatever
+        order the messages arrive in.
+        """
+        self.get_logger().warn("Emergency stop")
+        self.stopped_at = msg.data
+        self.current_state = MissionState.ABORTED
+        self.current_mission = None
+        self.waypoints = []
+        self.current_waypoint_index = 0
+        self.publish_status("Emergency stop, landing now")
+
     def mission_callback(self, msg):
         """Process new mission plan from LLM agent."""
         try:
             mission_data = json.loads(msg.data)
 
             # Validate mission plan
-            if self.validate_mission_plan(mission_data):
+            if not self.validate_mission_plan(mission_data):
+                self.publish_status("Invalid mission plan received")
+            elif mission_data.get("sent_at", 0.0) <= self.stopped_at:
+                self.publish_status("Ignored a plan from before the emergency stop")
+            else:
                 self.get_logger().info(
                     f"Received mission plan: {mission_data['mission_type']}"
+                )
+                # The bridge compares this with the time of the last stop itself
+                self.start_publisher.publish(
+                    Float64(data=float(mission_data.get("sent_at", 0.0)))
                 )
                 self.current_mission = mission_data
                 self.current_state = MissionState.PLANNING
                 self.publish_status("Mission accepted, beginning planning")
-            else:
-                self.publish_status("Invalid mission plan received")
 
         except json.JSONDecodeError:
             self.get_logger().error("Failed to parse mission plan JSON")
@@ -246,6 +276,10 @@ class MissionPlannerNode(Node):
             if field not in mission_data:
                 self.get_logger().error(f"Missing required field: {field}")
                 return False
+
+        if not _is_number(mission_data.get("sent_at", 0.0), 0, 1e12):
+            self.get_logger().error("Invalid sent_at")
+            return False
 
         parameters = mission_data["parameters"]
         if not isinstance(parameters, dict):
