@@ -65,7 +65,7 @@ export class DroneController {
   #failedAttempts = 0;
   /**
    * When the last stop was, on the drone's clock. A plan for an older sentence
-   * does not count. Infinity until the drone has answered our own stop.
+   * does not count.
    */
   #stoppedAt = -Infinity;
   /** Once a ROS server has answered, its drone is never swapped for another. */
@@ -138,7 +138,6 @@ export class DroneController {
   };
 
   emergencyStop = () => {
-    if (this.#link) this.#stoppedAt = Infinity;
     if (!this.#publish('EMERGENCY STOP')) return false;
     clearTimeout(this.#planTimer);
     this.#set({ pendingCommand: null, commandError: null });
@@ -225,11 +224,11 @@ export class DroneController {
         }
         this.#link = link;
         this.#failedAttempts = 0;
-        this.#stoppedAt = -Infinity;
         if (source === 'ros') this.#hasMetRos = true;
         // Another drone starts with a clean map, and in the page it is always
         // another one.
         const isSameDrone = source === 'ros' && this.#state.source === 'ros';
+        if (!isSameDrone) this.#stoppedAt = -Infinity;
         this.#set({
           link: 'connected',
           source,
@@ -316,6 +315,9 @@ export class DroneController {
 
     on('/emergency_stop', 'std_msgs/Float64', (message) => {
       this.#stoppedAt = (message as { data: number }).data;
+      // Also when another dashboard stopped it: our plan will not count.
+      clearTimeout(this.#planTimer);
+      this.#set({ pendingCommand: null, commandError: null });
     });
 
     on('/mission_plan', 'std_msgs/String', (message) => {
