@@ -31,8 +31,8 @@ export function openRosbridge({ onOpen, onClose }: LinkEvents) {
         name: '/set_connection_mode',
         serviceType: 'std_srvs/SetBool',
       });
-      return new Promise((resolve) => {
-        const fail = (message: string) => resolve({ success: false, message });
+      return new Promise((resolve, reject) => {
+        const fail = (message: string) => reject(new Error(message));
         const timer = setTimeout(
           () => fail('The drone did not answer the switch.'),
           SERVICE_TIMEOUT_MS

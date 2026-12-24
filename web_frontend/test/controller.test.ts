@@ -274,6 +274,36 @@ test('the mode follows the answer of the drone', async () => {
   assert.equal(controller.getState().modeNotice, null);
 });
 
+test('a refusal is remembered, a missing answer is not', async () => {
+  savedMode = 'real';
+  const refusing = new FakeDrone();
+  refusing.refusesReal = true;
+  attempts[0].onOpen(refusing);
+  await settle();
+  assert.equal(savedMode, 'mock');
+
+  savedMode = 'real';
+  refusing.setMock = () => Promise.reject(new Error('No answer'));
+  await controller.setMode('real');
+  assert.equal(savedMode, 'real');
+  assert.equal(controller.getState().modeNotice, 'No answer');
+});
+
+test('a plan after the 30 seconds takes the error away', () => {
+  const drone = connectDrone();
+  controller.sendCommand('Count cars');
+  mock.timers.tick(30_000);
+  drone.reportJson('/mission_plan', { command: 'Count cars' });
+  assert.equal(controller.getState().commandError, null);
+});
+
+test('a typed simulator command does not wait for a plan', () => {
+  const drone = connectDrone();
+  controller.sendCommand('SIMULATE:BATTERY:100');
+  assert.deepEqual(drone.sent, ['SIMULATE:BATTERY:100']);
+  assert.equal(controller.getState().pendingCommand, null);
+});
+
 test('asks for the saved mode again on every connection', async () => {
   savedMode = 'real';
   connectDrone();
