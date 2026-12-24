@@ -52,6 +52,11 @@ class MockDrone:
         # Timing
         self.last_update_time = time.time()
 
+    @property
+    def is_coming_down(self) -> bool:
+        """Landing or flying home. No waypoint overrides that, only arming again."""
+        return self.mode in (DroneMode.LAND, DroneMode.RTL)
+
     def arm(self) -> bool:
         """Arm the drone."""
         if self.battery_percent < 25:
@@ -100,7 +105,7 @@ class MockDrone:
 
     def goto(self, lat: float, lon: float, alt: float) -> bool:
         """Fly to a specific position."""
-        if not self.is_armed:
+        if not self.is_armed or self.is_coming_down:
             return False
 
         # Check geofence
@@ -120,11 +125,11 @@ class MockDrone:
         return True
 
     def return_to_launch(self) -> bool:
-        """Return to home position."""
+        """Fly home at this height. It comes down once it is there."""
         self.target_position = {
             "lat": self.home_position["lat"],
             "lon": self.home_position["lon"],
-            "alt": 0,
+            "alt": self.position["alt"],
         }
         self.target_reached = False
         self.mode = DroneMode.RTL
@@ -141,12 +146,13 @@ class MockDrone:
             self.battery_percent -= self.battery_drain_rate * dt
             self.battery_percent = max(0, self.battery_percent)
 
-            # Check for low battery RTL
-            if (
-                self.battery_percent < self.rtl_battery_threshold
-                and self.mode != DroneMode.RTL
+            # Check for low battery RTL, unless it is already on its way down
+            if self.battery_percent < self.rtl_battery_threshold and self.mode not in (
+                DroneMode.RTL,
+                DroneMode.LAND,
             ):
                 self.return_to_launch()
+                return  # Report the flight home before a landing can follow
 
         # Update position if we have a target
         if self.target_position and not self.target_reached:
@@ -211,7 +217,7 @@ class MockDrone:
             # Reached horizontal target
             if abs(alt_diff) < 0.1:
                 self.target_reached = True
-                if self.mode == DroneMode.RTL and self.position["alt"] < 0.5:
+                if self.mode == DroneMode.RTL:
                     self.land()
 
     def _calculate_distance(
@@ -257,12 +263,12 @@ class MockDrone:
                     pass
         elif scenario == "GPS":
             if value == "LOST":
-                # Simulate GPS loss by setting mode
-                self.mode = DroneMode.LAND
+                # It no longer knows where it is, so it comes down here
+                self.land()
         elif scenario == "WIND":
             if value == "STRONG":
                 # Could add position drift here
                 pass
-        elif scenario == "OBSTACLE" and value == "AHEAD":
-            # Stop movement
+        elif scenario == "OBSTACLE" and value == "AHEAD" and not self.is_coming_down:
+            # Stop movement, but never hang in the air on the way down
             self.target_reached = True

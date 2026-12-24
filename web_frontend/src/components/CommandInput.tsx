@@ -14,11 +14,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
-import { useROS } from '@/contexts/ROSContext';
-
-interface CommandInputProps {
-  onCommandSent?: (command: string) => void;
-}
+import { useDrone, useDroneController } from '@/lib/drone/drone-context';
 
 const EXAMPLE_COMMANDS = [
   {
@@ -53,29 +49,17 @@ const EXAMPLE_COMMANDS = [
   },
 ];
 
-export function CommandInput({ onCommandSent }: CommandInputProps) {
+export function CommandInput() {
   const [command, setCommand] = useState('');
-  const [isProcessing, setIsProcessing] = useState(false);
-  const { sendCommand, connected } = useROS();
+  const { sendCommand, emergencyStop } = useDroneController();
+  const connected = useDrone((state) => state.link === 'connected');
+  const isWaiting = useDrone((state) => state.pendingCommand !== null);
+  const error = useDrone((state) => state.commandError);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!command.trim() || !connected || isProcessing) return;
-
-    setIsProcessing(true);
-    sendCommand(command);
-
-    if (onCommandSent) {
-      onCommandSent(command);
-    }
-
-    setCommand('');
-    // Simulate processing time
-    setTimeout(() => setIsProcessing(false), 2000);
-  };
-
-  const handleEmergencyStop = () => {
-    sendCommand('EMERGENCY STOP');
+    if (!command.trim() || !connected || isWaiting) return;
+    if (sendCommand(command.trim())) setCommand('');
   };
 
   return (
@@ -87,15 +71,15 @@ export function CommandInput({ onCommandSent }: CommandInputProps) {
             placeholder="Tell the drone what to do... (e.g., 'Find all red cars in the area')"
             value={command}
             onChange={(e) => setCommand(e.target.value)}
-            disabled={!connected || isProcessing}
+            disabled={!connected || isWaiting}
             className="flex-1"
           />
           <Button
             type="submit"
-            disabled={!connected || isProcessing || !command.trim()}
+            disabled={!connected || isWaiting || !command.trim()}
             size="icon"
           >
-            {isProcessing ? (
+            {isWaiting ? (
               <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
             ) : (
               <Send className="h-4 w-4" />
@@ -105,18 +89,22 @@ export function CommandInput({ onCommandSent }: CommandInputProps) {
             type="button"
             variant="destructive"
             size="icon"
-            onClick={handleEmergencyStop}
+            onClick={emergencyStop}
             disabled={!connected}
             title="Emergency Stop"
           >
             <Square className="h-4 w-4" />
           </Button>
         </form>
-        {!connected && (
-          <p className="text-sm text-muted-foreground mt-2">
-            Connect to ROS to send commands
-          </p>
-        )}
+        <p
+          role="status"
+          className="mt-2 text-sm text-muted-foreground empty:hidden"
+        >
+          {error ??
+            (isWaiting
+              ? 'Waiting for a mission plan…'
+              : !connected && 'Connect to a drone to send commands')}
+        </p>
 
         {/* Example Commands */}
         <div className="mt-4 space-y-2">

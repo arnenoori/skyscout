@@ -1,17 +1,9 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { CheckCircle, Circle, AlertCircle, Loader2, Plane } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { useROS } from '@/contexts/ROSContext';
-
-interface MissionState {
-  state: string;
-  message: string;
-  missionType?: string;
-  targetDescription?: string;
-  progress?: number;
-}
+import { useDrone } from '@/lib/drone/drone-context';
 
 const StateIcon = ({ state }: { state: string }) => {
   switch (state) {
@@ -30,56 +22,23 @@ const StateIcon = ({ state }: { state: string }) => {
   }
 };
 
+/** One decimal at most: the plan can hold numbers like 33.333333333333336. */
+function formatNumber(value: number) {
+  return value.toLocaleString('en-US', { maximumFractionDigits: 1 });
+}
+
 export function MissionStatus() {
-  const { subscribeToTopic, connected } = useROS();
-  const [mission, setMission] = useState<MissionState>({
-    state: 'IDLE',
-    message: 'Waiting for command...',
-  });
-  const [missionPlan, setMissionPlan] = useState<{
-    mission_type: string;
-    target_description: string;
-    flight_pattern: string;
-    parameters?: {
-      altitude: number;
-      speed: number;
-    };
-  } | null>(null);
-
-  useEffect(() => {
-    if (!connected) return;
-
-    const unsubStatus = subscribeToTopic(
-      '/mission_status',
-      'std_msgs/String',
-      (message) => {
-        try {
-          const status = JSON.parse((message as { data: string }).data);
-          setMission(status);
-        } catch (e) {
-          console.error('Failed to parse mission status:', e);
-        }
-      }
-    );
-
-    const unsubPlan = subscribeToTopic(
-      '/mission_plan',
-      'std_msgs/String',
-      (message) => {
-        try {
-          const plan = JSON.parse((message as { data: string }).data);
-          setMissionPlan(plan);
-        } catch (e) {
-          console.error('Failed to parse mission plan:', e);
-        }
-      }
-    );
-
-    return () => {
-      unsubStatus();
-      unsubPlan();
-    };
-  }, [subscribeToTopic, connected]);
+  const armed = useDrone((state) => state.armed);
+  const connected = useDrone((state) => state.link === 'connected');
+  const missionPlan = useDrone((state) => state.plan);
+  const lastReport = useDrone((state) => state.mission);
+  const mission =
+    lastReport ??
+    (connected
+      ? armed
+        ? { state: 'UNKNOWN', message: 'In the air, no mission report yet' }
+        : { state: 'IDLE', message: 'Waiting for a command' }
+      : { state: 'UNKNOWN', message: 'No contact with the drone' });
 
   return (
     <Card>
@@ -112,7 +71,9 @@ export function MissionStatus() {
 
               <div>
                 <p className="text-sm text-muted-foreground">Target</p>
-                <p className="text-sm">{missionPlan.target_description}</p>
+                <p className="text-sm [overflow-wrap:anywhere]">
+                  {missionPlan.target_description}
+                </p>
               </div>
 
               <div>
@@ -122,12 +83,21 @@ export function MissionStatus() {
                 </p>
               </div>
 
+              {missionPlan.matched_template !== undefined && (
+                <p className="text-sm text-muted-foreground">
+                  {missionPlan.matched_template
+                    ? `Matched to the ${missionPlan.matched_template.replaceAll('_', ' ')} template by keywords.`
+                    : 'No template matched, so this is a plain grid search.'}{' '}
+                  A ROS server would ask a language model.
+                </p>
+              )}
+
               {missionPlan.parameters && (
                 <div>
                   <p className="text-sm text-muted-foreground">Parameters</p>
                   <p className="text-sm">
-                    Alt: {missionPlan.parameters.altitude}m, Speed:{' '}
-                    {missionPlan.parameters.speed}m/s
+                    Alt: {formatNumber(missionPlan.parameters.altitude)}m,
+                    Speed: {formatNumber(missionPlan.parameters.speed)}m/s
                   </p>
                 </div>
               )}

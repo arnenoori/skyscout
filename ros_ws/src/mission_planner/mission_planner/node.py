@@ -7,7 +7,7 @@ import math
 import rclpy
 from geometry_msgs.msg import Point
 from rclpy.node import Node
-from std_msgs.msg import Bool, Float32, String
+from std_msgs.msg import Bool, Float32, Float64, String
 from vision_msgs.msg import Detection2DArray
 
 
@@ -21,6 +21,24 @@ class MissionState(enum.Enum):
     PAUSED = 6
     COMPLETED = 7
     ABORTED = 8
+
+
+# Seconds without getting closer to the target before the mission is given up
+STALL_LIMIT = 30
+
+
+def _is_number(value, low: float, high: float) -> bool:
+    """True for a real number in range. JSON can hold NaN, text and booleans."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and low <= value <= high
+    )
+
+
+def _point(x: float, y: float, z: float) -> Point:
+    """Build a Point from any number. ROS rejects whole numbers sent as int."""
+    return Point(x=float(x), y=float(y), z=float(z))
 
 
 class MissionPlannerNode(Node):
@@ -38,6 +56,13 @@ class MissionPlannerNode(Node):
         self.waypoints = []
         self.current_waypoint_index = 0
         self.detected_objects = []
+        self.reached_count = 0
+        self.position = None
+        self.target = None  # Where the drone was last sent
+        self.closest = math.inf
+        self.stalled_for = 0
+        self.drone_mode = None
+        self.stopped_at = -math.inf
 
         # Create subscribers
         self.mission_subscriber = self.create_subscription(
@@ -48,7 +73,23 @@ class MissionPlannerNode(Node):
             Detection2DArray, "detected_objects", self.detection_callback, 10
         )
 
+        self.stop_subscriber = self.create_subscription(
+            Float64, "emergency_stop", self.stop_callback, 10
+        )
+
+        self.status_subscriber = self.create_subscription(
+            String, "navigation/status", self.navigation_status_callback, 10
+        )
+
+        self.position_subscriber = self.create_subscription(
+            Point, "navigation/current_position", self.position_callback, 10
+        )
+
         # Create publishers
+        self.start_publisher = self.create_publisher(
+            Float64, "navigation/start_mission", 10
+        )
+
         self.waypoint_publisher = self.create_publisher(
             Point, "navigation/waypoint", 10
         )
@@ -70,21 +111,48 @@ class MissionPlannerNode(Node):
 
         self.get_logger().info("Mission Planner Node initialized")
 
+    def stop_callback(self, msg):
+        """Drop the mission. The navigation bridge lands the drone.
+
+        The message is the time of the stop. Plans carry the time their sentence
+        was sent, so a slow plan for an older sentence cannot take off, whatever
+        order the messages arrive in.
+        """
+        self.get_logger().warn("Emergency stop")
+        self.stopped_at = msg.data
+        self.end_mission(MissionState.ABORTED, "Emergency stop, landing now")
+
+    def end_mission(self, state, message):
+        """Forget the mission. Nothing more is sent to the drone."""
+        self.current_state = state
+        self.current_mission = None
+        self.waypoints = []
+        self.current_waypoint_index = 0
+        self.target = None
+        self.publish_status(message)
+
     def mission_callback(self, msg):
         """Process new mission plan from LLM agent."""
         try:
             mission_data = json.loads(msg.data)
-            self.get_logger().info(
-                f"Received mission plan: {mission_data['mission_type']}"
-            )
 
             # Validate mission plan
-            if self.validate_mission_plan(mission_data):
+            if not self.validate_mission_plan(mission_data):
+                self.publish_status("Invalid mission plan received")
+            elif mission_data.get("sent_at", 0.0) <= self.stopped_at:
+                self.publish_status("Ignored a plan from before the emergency stop")
+            else:
+                self.get_logger().info(
+                    f"Received mission plan: {mission_data['mission_type']}"
+                )
+                # The bridge compares this with the time of the last stop itself
+                self.start_publisher.publish(
+                    Float64(data=float(mission_data.get("sent_at", 0.0)))
+                )
                 self.current_mission = mission_data
+                self.target = None
                 self.current_state = MissionState.PLANNING
                 self.publish_status("Mission accepted, beginning planning")
-            else:
-                self.publish_status("Invalid mission plan received")
 
         except json.JSONDecodeError:
             self.get_logger().error("Failed to parse mission plan JSON")
@@ -110,7 +178,7 @@ class MissionPlannerNode(Node):
         elif self.current_state == MissionState.TAKEOFF:
             self.takeoff()
         elif self.current_state == MissionState.EXECUTING:
-            self.execute_mission()
+            self.check_progress()
         elif self.current_state == MissionState.LANDING:
             self.land_drone()
 
@@ -142,9 +210,10 @@ class MissionPlannerNode(Node):
             self.waypoints = self._generate_polygon_pattern(coverage_area, altitude)
         else:
             # Default to single point
-            self.waypoints = [Point(x=0, y=0, z=altitude)]
+            self.waypoints = [_point(x=0, y=0, z=altitude)]
 
         self.current_waypoint_index = 0
+        self.reached_count = 0
         self.get_logger().info(f"Generated {len(self.waypoints)} waypoints")
 
         # Start execution
@@ -160,61 +229,157 @@ class MissionPlannerNode(Node):
         arm_msg.data = True
         self.arm_publisher.publish(arm_msg)
 
-        # Move to takeoff state after a delay
-        # In real implementation, wait for arm confirmation
+        # The bridge reports arm_failed if this does not work
         self.current_state = MissionState.TAKEOFF
-        self.publish_status("Drone armed, initiating takeoff")
+        self.publish_status("Arming, takeoff is next")
 
     def takeoff(self):
-        """Command drone to takeoff."""
-        altitude = self.current_mission["parameters"]["altitude"]
-        self.get_logger().info(f"Taking off to {altitude}m")
-
-        takeoff_msg = Float32()
-        takeoff_msg.data = altitude
-        self.takeoff_publisher.publish(takeoff_msg)
-
-        # Move to executing state after a delay
-        # In real implementation, wait for altitude reached
-        self.current_state = MissionState.EXECUTING
-        self.publish_status(f"Takeoff initiated to {altitude}m")
-
-    def execute_mission(self):
-        """Execute the current mission step."""
-        if self.current_waypoint_index >= len(self.waypoints):
-            # Mission complete
-            self.get_logger().info("All waypoints visited, mission complete")
-            self.current_state = MissionState.LANDING
-            self.publish_status("Mission complete, landing")
+        """Command drone to takeoff, then wait for it to reach altitude."""
+        if self.target:
+            self.check_progress()
             return
 
-        # Send current waypoint
+        altitude = float(self.current_mission["parameters"]["altitude"])
+        self.get_logger().info(f"Taking off to {altitude}m")
+        self.watch(None, None, altitude)
+        self.takeoff_publisher.publish(Float32(data=altitude))
+        self.publish_status(f"Taking off to {altitude:g} m")
+
+    def fly_to_next_waypoint(self):
+        """Send the current waypoint, or start landing after the last one."""
+        total = len(self.waypoints)
+        if self.current_waypoint_index >= total:
+            self.target = None
+            self.current_state = MissionState.LANDING
+            self.publish_status(
+                f"Reached {self.reached_count} of {total} waypoints, landing"
+            )
+            return
+
         waypoint = self.waypoints[self.current_waypoint_index]
+        self.watch(waypoint.x, waypoint.y, waypoint.z)
         self.waypoint_publisher.publish(waypoint)
-        self.get_logger().info(
-            f"Navigating to waypoint {self.current_waypoint_index + 1}/{len(self.waypoints)}: "
-            f"x={waypoint.x:.1f}, y={waypoint.y:.1f}, z={waypoint.z:.1f}"
+        self.publish_status(
+            f"Flying to waypoint {self.current_waypoint_index + 1} of {total}"
         )
 
-        # Move to next waypoint (in real implementation, wait for waypoint reached)
-        self.current_waypoint_index += 1
-
     def land_drone(self):
-        """Land the drone."""
-        self.get_logger().info("Landing drone")
-        land_msg = Bool()
-        land_msg.data = True
-        self.land_publisher.publish(land_msg)
+        """Land the drone, then wait until it is down."""
+        if self.target:
+            self.check_progress()
+            return
 
-        # Reset state
-        self.current_state = MissionState.IDLE
-        self.current_mission = None
-        self.waypoints = []
-        self.current_waypoint_index = 0
-        self.publish_status("Drone landed, mission complete")
+        self.get_logger().info("Landing drone")
+        self.watch(None, None, 0.0)
+        self.land_publisher.publish(Bool(data=True))
+
+    def watch(self, x, y, z):
+        """Remember where the drone is headed. None means straight up or down."""
+        self.target = (x, y, z)
+        self.closest = math.inf
+        self.stalled_for = 0
+
+    def check_progress(self):
+        """Land if the drone has stopped getting closer to its target."""
+        if self.position:
+            distance = math.hypot(
+                *(
+                    now - goal
+                    for now, goal in zip(self.position, self.target, strict=True)
+                    if goal is not None
+                )
+            )
+            if distance < self.closest - 0.5:
+                self.closest = distance
+                self.stalled_for = 0
+                return
+
+        self.stalled_for += 1
+        if self.stalled_for >= STALL_LIMIT:
+            self.land_publisher.publish(Bool(data=True))
+            self.end_mission(
+                MissionState.ABORTED, f"No progress for {STALL_LIMIT} s, landing here"
+            )
+
+    def position_callback(self, msg):
+        """Keep the drone's position, to see whether it is getting anywhere."""
+        self.position = (msg.x, msg.y, msg.z)
+
+    def navigation_status_callback(self, msg):
+        """Move the mission on when the bridge says what the drone did."""
+        status = json.loads(msg.data)
+        action = status.get("action")
+        # A new sentence can arrive in the air, so planning and arming count too
+        flying = self.current_state in (
+            MissionState.PLANNING,
+            MissionState.ARMING,
+            MissionState.TAKEOFF,
+            MissionState.EXECUTING,
+        )
+
+        if action == "mode_change":
+            mode = self.drone_mode = status["mode"]
+            if flying and mode == "RTL":
+                message = "The drone is flying home by itself"
+                if self.current_state == MissionState.EXECUTING:
+                    total = len(self.waypoints)
+                    message += f" after {self.reached_count} of {total} waypoints"
+                self.end_mission(MissionState.ABORTED, message)
+            elif flying and mode == "LAND":
+                self.end_mission(MissionState.ABORTED, "The drone is landing by itself")
+            elif self.current_state == MissionState.LANDING and mode == "MANUAL":
+                self.end_mission(
+                    MissionState.COMPLETED,
+                    f"Landed. Reached {self.reached_count} of "
+                    f"{len(self.waypoints)} waypoints",
+                )
+        elif flying and action in (
+            "arm_failed",
+            "arm_rejected",
+            "takeoff_failed",
+            "takeoff_rejected",
+        ):
+            reason = status["reason"].replace("_", " ")
+            self.end_mission(MissionState.ABORTED, f"Could not take off: {reason}")
+            # It may still be up there from the last mission
+            if self.drone_mode not in ("LAND", "RTL"):
+                self.land_publisher.publish(Bool(data=True))
+        elif action == "takeoff_complete":
+            if self.current_state == MissionState.TAKEOFF and self.target:
+                self.current_state = MissionState.EXECUTING
+                self.fly_to_next_waypoint()
+        elif action in ("waypoint_reached", "waypoint_rejected"):
+            self.waypoint_answered(status)
+
+    def waypoint_answered(self, status):
+        """Go to the next waypoint, unless this answer is about an older one."""
+        position = status.get("position", {})
+        if self.current_state != MissionState.EXECUTING or self.target != (
+            position.get("x"),
+            position.get("y"),
+            position.get("z"),
+        ):
+            return
+
+        if status["action"] == "waypoint_reached":
+            self.reached_count += 1
+        elif status["reason"] != "geofence_violation":
+            self.land_publisher.publish(Bool(data=True))
+            self.end_mission(
+                MissionState.ABORTED, "The drone stopped taking waypoints, landing"
+            )
+            return
+        # A waypoint outside the fence is skipped and shows up in the final count
+
+        self.current_waypoint_index += 1
+        self.fly_to_next_waypoint()
 
     def validate_mission_plan(self, mission_data):
         """Validate mission plan structure and safety parameters."""
+        if not isinstance(mission_data, dict):
+            self.get_logger().error("Mission plan is not an object")
+            return False
+
         required_fields = [
             "mission_type",
             "target_description",
@@ -229,10 +394,36 @@ class MissionPlannerNode(Node):
                 self.get_logger().error(f"Missing required field: {field}")
                 return False
 
+        if not _is_number(mission_data.get("sent_at", 0.0), 0, 1e12):
+            self.get_logger().error("Invalid sent_at")
+            return False
+
+        parameters = mission_data["parameters"]
+        if not isinstance(parameters, dict):
+            self.get_logger().error("Invalid parameters")
+            return False
+
         # Validate altitude limits
-        altitude = mission_data["parameters"].get("altitude", 0)
-        if altitude < 10 or altitude > 120:
+        altitude = parameters.get("altitude")
+        if not _is_number(altitude, 10, 120):
             self.get_logger().error(f"Invalid altitude: {altitude}")
+            return False
+
+        area = parameters.get("coverage_area")
+        if not isinstance(area, dict) or not _is_number(
+            area.get("radius", 100), 1, 500
+        ):
+            self.get_logger().error(f"Invalid coverage area: {area}")
+            return False
+
+        vertices = area.get("vertices", [])
+        if not isinstance(vertices, list) or not all(
+            isinstance(vertex, dict)
+            and _is_number(vertex.get("x", 0), -10_000, 10_000)
+            and _is_number(vertex.get("y", 0), -10_000, 10_000)
+            for vertex in vertices
+        ):
+            self.get_logger().error(f"Invalid polygon corners: {vertices}")
             return False
 
         return True
@@ -252,18 +443,18 @@ class MissionPlannerNode(Node):
 
         # Simple grid with 20m spacing
         spacing = 20
-        num_lines = int(radius * 2 / spacing)
+        num_lines = max(1, int(radius * 2 / spacing))
 
         for i in range(num_lines):
             y = -radius + i * spacing
             if i % 2 == 0:
                 # Left to right
-                waypoints.append(Point(x=-radius, y=y, z=altitude))
-                waypoints.append(Point(x=radius, y=y, z=altitude))
+                waypoints.append(_point(x=-radius, y=y, z=altitude))
+                waypoints.append(_point(x=radius, y=y, z=altitude))
             else:
                 # Right to left
-                waypoints.append(Point(x=radius, y=y, z=altitude))
-                waypoints.append(Point(x=-radius, y=y, z=altitude))
+                waypoints.append(_point(x=radius, y=y, z=altitude))
+                waypoints.append(_point(x=-radius, y=y, z=altitude))
 
         return waypoints
 
@@ -279,7 +470,7 @@ class MissionPlannerNode(Node):
             r = (i / num_points) * radius
             x = r * math.cos(angle)
             y = r * math.sin(angle)
-            waypoints.append(Point(x=x, y=y, z=altitude))
+            waypoints.append(_point(x=x, y=y, z=altitude))
 
         return waypoints
 
@@ -289,11 +480,11 @@ class MissionPlannerNode(Node):
         radius = coverage_area.get("radius", 100)
 
         # Square perimeter
-        waypoints.append(Point(x=-radius, y=-radius, z=altitude))
-        waypoints.append(Point(x=radius, y=-radius, z=altitude))
-        waypoints.append(Point(x=radius, y=radius, z=altitude))
-        waypoints.append(Point(x=-radius, y=radius, z=altitude))
-        waypoints.append(Point(x=-radius, y=-radius, z=altitude))  # Close the loop
+        waypoints.append(_point(x=-radius, y=-radius, z=altitude))
+        waypoints.append(_point(x=radius, y=-radius, z=altitude))
+        waypoints.append(_point(x=radius, y=radius, z=altitude))
+        waypoints.append(_point(x=-radius, y=radius, z=altitude))
+        waypoints.append(_point(x=-radius, y=-radius, z=altitude))  # Close the loop
 
         return waypoints
 
@@ -304,18 +495,16 @@ class MissionPlannerNode(Node):
 
         # Zigzag with tighter spacing for thorough coverage
         spacing = 10  # 10m between lines
-        num_lines = int(radius * 2 / spacing)
+        num_lines = max(1, int(radius * 2 / spacing))
+        # Intermediate points for smoother zigzag, 20m apart
+        steps = [i * 20 for i in range(int(radius * 2 / 20) + 1)]
 
         for i in range(num_lines):
             y = -radius + i * spacing
-            if i % 2 == 0:
-                # Add intermediate points for smoother zigzag
-                for x in range(-radius, radius + 1, 20):
-                    waypoints.append(Point(x=float(x), y=y, z=altitude))
-            else:
-                # Reverse direction
-                for x in range(radius, -radius - 1, -20):
-                    waypoints.append(Point(x=float(x), y=y, z=altitude))
+            # Every other line runs in the reverse direction
+            start, direction = (-radius, 1) if i % 2 == 0 else (radius, -1)
+            for step in steps:
+                waypoints.append(_point(x=start + direction * step, y=y, z=altitude))
 
         return waypoints
 
@@ -330,7 +519,7 @@ class MissionPlannerNode(Node):
             angle = (i * 2 * math.pi) / num_points
             x = radius * math.cos(angle)
             y = radius * math.sin(angle)
-            waypoints.append(Point(x=x, y=y, z=altitude))
+            waypoints.append(_point(x=x, y=y, z=altitude))
 
         return waypoints
 
@@ -348,12 +537,12 @@ class MissionPlannerNode(Node):
                 angle = (i * 2 * math.pi) / num_sides
                 x = radius * math.cos(angle)
                 y = radius * math.sin(angle)
-                waypoints.append(Point(x=x, y=y, z=altitude))
+                waypoints.append(_point(x=x, y=y, z=altitude))
         else:
             # Use provided vertices
             for vertex in vertices:
                 waypoints.append(
-                    Point(x=vertex.get("x", 0), y=vertex.get("y", 0), z=altitude)
+                    _point(x=vertex.get("x", 0), y=vertex.get("y", 0), z=altitude)
                 )
             # Close the polygon
             if len(waypoints) > 0:

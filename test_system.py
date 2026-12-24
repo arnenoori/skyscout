@@ -17,9 +17,7 @@ class SystemTester(Node):
         super().__init__("system_tester")
 
         # Publisher for commands
-        self.command_pub = self.create_publisher(
-            String, "/natural_language_command", 10
-        )
+        self.command_pub = self.create_publisher(String, "/web_command", 10)
 
         # Subscribers for monitoring
         self.mission_plan_sub = self.create_subscription(
@@ -71,7 +69,7 @@ def main():
     print("  Terminal 1: ros2 run llm_agent llm_agent_node")
     print("  Terminal 2: ros2 run mission_planner mission_planner_node")
     print("  Terminal 3: ros2 run navigation_bridge navigation_bridge_node")
-    print("  Terminal 4: ros2 run command_interface command_interface_node (optional)")
+    print("  Terminal 4: ros2 run command_interface command_interface_node")
     print("\nOr use: ros2 launch skyscout_bringup skyscout.launch.py")
     print("\nPress Enter to continue...")
     input()
@@ -79,8 +77,9 @@ def main():
     rclpy.init()
     tester = SystemTester()
 
-    # Send command after a short delay
-    time.sleep(1.0)
+    # A sentence sent before anybody listens is lost
+    while tester.command_pub.get_subscription_count() == 0:
+        time.sleep(0.1)
     tester.send_command(command)
 
     print(f"\nSent command: '{command}'")
