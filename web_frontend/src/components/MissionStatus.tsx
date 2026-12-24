@@ -30,6 +30,11 @@ const StateIcon = ({ state }: { state: string }) => {
   }
 };
 
+/** One decimal at most: the plan can hold numbers like 33.333333333333336. */
+function formatNumber(value: number) {
+  return value.toLocaleString('en-US', { maximumFractionDigits: 1 });
+}
+
 export function MissionStatus() {
   const { subscribeToTopic, connected } = useROS();
   const [mission, setMission] = useState<MissionState>({
@@ -126,8 +131,8 @@ export function MissionStatus() {
                 <div>
                   <p className="text-sm text-muted-foreground">Parameters</p>
                   <p className="text-sm">
-                    Alt: {missionPlan.parameters.altitude}m, Speed:{' '}
-                    {missionPlan.parameters.speed}m/s
+                    Alt: {formatNumber(missionPlan.parameters.altitude)}m,
+                    Speed: {formatNumber(missionPlan.parameters.speed)}m/s
                   </p>
                 </div>
               )}

@@ -8,12 +8,18 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useROS } from '@/contexts/ROSContext';
+import { cn } from '@/lib/utils';
 import { useTheme } from 'next-themes';
 
 interface Position {
   x: number;
   y: number;
   z?: number;
+}
+
+interface Waypoint extends Position {
+  /** Place in the mission, counted from 1. Older markers drop off the map. */
+  number: number;
 }
 
 const DEFAULT_LOCATION: [number, number] = [-122.4194, 37.7749];
@@ -200,15 +206,15 @@ function clearWaypointMarkers(markers: maplibregl.Marker[]) {
 function renderWaypointMarkers(
   map: maplibregl.Map,
   markers: maplibregl.Marker[],
-  waypoints: Position[],
+  waypoints: Waypoint[],
   userLocation: [number, number] | null
 ) {
   clearWaypointMarkers(markers);
 
-  waypoints.forEach((waypoint, index) => {
+  waypoints.forEach((waypoint) => {
     const element = document.createElement('div');
     element.className = 'waypoint-marker';
-    element.textContent = (index + 1).toString();
+    element.textContent = waypoint.number.toString();
 
     markers.push(
       new maplibregl.Marker({ element })
@@ -293,7 +299,8 @@ export function DroneMap() {
   const droneMarker = useRef<maplibregl.Marker | null>(null);
   const trailCoordinates = useRef<[number, number][]>([]);
   const waypointMarkers = useRef<maplibregl.Marker[]>([]);
-  const waypoints = useRef<Position[]>([]);
+  const waypoints = useRef<Waypoint[]>([]);
+  const waypointCount = useRef(0);
   const userLocation = useRef<[number, number] | null>(null);
   const mapReady = useRef(false);
   const themeRef = useRef<string | undefined>(undefined);
@@ -438,9 +445,10 @@ export function DroneMap() {
       'geometry_msgs/Point',
       (message) => {
         const point = message as { x: number; y: number; z: number };
+        waypointCount.current += 1;
         waypoints.current = [
           ...waypoints.current.slice(1 - MAX_WAYPOINTS),
-          { x: point.x, y: point.y, z: point.z },
+          { ...point, number: waypointCount.current },
         ];
 
         if (map.current && mapReady.current) {
@@ -454,9 +462,23 @@ export function DroneMap() {
       }
     );
 
+    // A new plan starts a new flight: the old route no longer applies.
+    const unsubPlan = subscribeToTopic(
+      '/mission_plan',
+      'std_msgs/String',
+      () => {
+        waypointCount.current = 0;
+        waypoints.current = [];
+        trailCoordinates.current = [];
+        clearWaypointMarkers(waypointMarkers.current);
+        if (map.current && mapReady.current) setTrailData(map.current, []);
+      }
+    );
+
     return () => {
       unsubPosition();
       unsubWaypoint();
+      unsubPlan();
     };
   }, [connected, subscribeToTopic]);
 
@@ -466,6 +488,18 @@ export function DroneMap() {
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
+
+  useEffect(() => {
+    map.current?.resize();
+    if (!isFullscreen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsFullscreen(false);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isFullscreen]);
 
   const flyTo = (position: Position) => {
     map.current?.flyTo({
@@ -477,14 +511,13 @@ export function DroneMap() {
     });
   };
 
-  const toggleFullscreen = () => {
-    setIsFullscreen((current) => !current);
-    setTimeout(() => map.current?.resize(), 100);
-  };
-
   return (
     <Card
-      className={`relative ${connectionMode === 'mock' ? 'border-yellow-500/50' : ''} ${isFullscreen ? 'fixed inset-4 z-50' : ''} transition-all duration-300`}
+      className={cn(
+        'relative',
+        connectionMode === 'mock' && 'border-yellow-500/50',
+        isFullscreen && 'fixed inset-2 z-50 flex flex-col bg-card sm:inset-4'
+      )}
     >
       <CardHeader>
         <CardTitle className="flex items-center justify-between text-lg">
@@ -499,14 +532,17 @@ export function DroneMap() {
               isFullscreen={isFullscreen}
               onCenter={() => flyTo(dronePosition)}
               onReset={() => flyTo({ x: 0, y: 0 })}
-              onToggleFullscreen={toggleFullscreen}
+              onToggleFullscreen={() => setIsFullscreen((current) => !current)}
             />
           </div>
         </CardTitle>
       </CardHeader>
-      <CardContent className="p-0">
+      <CardContent className={cn('p-0', isFullscreen && 'min-h-0 flex-1')}>
         <div
-          className={`relative ${isFullscreen ? 'h-full' : 'h-[400px]'} overflow-hidden`}
+          className={cn(
+            'relative overflow-hidden',
+            isFullscreen ? 'h-full' : 'h-[400px]'
+          )}
         >
           <div ref={mapContainer} className="h-full w-full rounded-b-xl" />
           <DroneTelemetryOverlay position={dronePosition} />
