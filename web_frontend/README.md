@@ -59,6 +59,7 @@ The frontend subscribes to:
 - `/navigation/status` - Flight mode and status
 - `/mission_status` - Mission execution state
 - `/mission_plan` - Current mission plan
+- `/emergency_stop` - When the last stop was, so an older plan does not show as active
 - `/navigation/waypoint` - Waypoints, drawn on the map
 
 The frontend publishes to:

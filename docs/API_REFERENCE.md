@@ -8,7 +8,7 @@ Every ROS topic, service and message format in SkyScout. The dashboard has no HT
 |---|---|---|---|
 | `/web_command` | `std_msgs/String` | dashboard | command_interface |
 | `/natural_language_command` | `std_msgs/String` (JSON) | command_interface | llm_agent |
-| `/emergency_stop` | `std_msgs/Float64` (time) | command_interface | mission_planner, navigation_bridge |
+| `/emergency_stop` | `std_msgs/Float64` (time) | command_interface | mission_planner, navigation_bridge, dashboard |
 | `/mission_plan` | `std_msgs/String` (JSON) | llm_agent | mission_planner, dashboard |
 | `/mission_status` | `std_msgs/String` (JSON) | mission_planner | dashboard |
 | `/navigation/start_mission` | `std_msgs/Float64` (time) | mission_planner | navigation_bridge |

@@ -14,13 +14,23 @@ export function openRosbridge({ onOpen, onClose }: LinkEvents) {
     return;
   }
 
+  const commands = new ROSLIB.Topic({
+    ros,
+    name: '/web_command',
+    messageType: 'std_msgs/String',
+  });
+
   const link: DroneLink = {
     publish(topic, data) {
-      new ROSLIB.Topic({
-        ros,
-        name: topic,
-        messageType: 'std_msgs/String',
-      }).publish(new ROSLIB.Message({ data }));
+      const target =
+        topic === commands.name
+          ? commands
+          : new ROSLIB.Topic({
+              ros,
+              name: topic,
+              messageType: 'std_msgs/String',
+            });
+      target.publish(new ROSLIB.Message({ data }));
     },
     subscribe(name, messageType, onMessage) {
       new ROSLIB.Topic({ ros, name, messageType }).subscribe(onMessage);
@@ -53,7 +63,12 @@ export function openRosbridge({ onOpen, onClose }: LinkEvents) {
     close: () => ros.close(),
   };
 
-  ros.on('connection', () => onOpen(link));
+  ros.on('connection', () => {
+    // ROS drops a message sent before it has matched us to a listener. Announce
+    // the topic now, so that even a stop sent right away has the best chance.
+    commands.advertise();
+    onOpen(link);
+  });
   // roslib treats an unhandled 'error' as fatal. 'close' always follows it.
   ros.on('error', () => {});
   ros.on('close', onClose);
