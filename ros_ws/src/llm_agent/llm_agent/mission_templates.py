@@ -134,7 +134,7 @@ class MissionTemplates:
             "parameters": {
                 "altitude": 70,
                 "speed": 6,
-                "coverage_area": {"center": {"lat": 0.0, "lon": 0.0}, "radius": 300},
+                "coverage_area": {"center": {"lat": 0.0, "lon": 0.0}, "radius": 80},
             },
             "safety": {
                 "geofence": {"max_altitude": 100, "max_distance": 500},
@@ -174,7 +174,7 @@ class MissionTemplates:
             "parameters": {
                 "altitude": 60,  # Will vary during mission
                 "speed": 5,
-                "coverage_area": {"center": {"lat": 0.0, "lon": 0.0}, "radius": 150},
+                "coverage_area": {"center": {"lat": 0.0, "lon": 0.0}, "radius": 120},
             },
             "safety": {
                 "geofence": {"max_altitude": 100, "max_distance": 200},

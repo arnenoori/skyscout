@@ -54,8 +54,9 @@ export class MockDrone {
     this.mode = 'LAND';
   }
 
+  /** Home at this height. It comes down once it is there. */
   flyHome() {
-    this.target = HOME;
+    this.target = { ...HOME, z: this.position.z };
     this.mode = 'RTL';
   }
 
@@ -71,6 +72,8 @@ export class MockDrone {
       this.battery = Math.max(0, this.battery - drained);
       if (this.battery < LIMITS.batteryToFlyHome && !this.isComingDown) {
         this.flyHome();
+        // Report the flight home before a landing can follow.
+        return false;
       }
     }
     if (!this.target) return false;
@@ -82,8 +85,12 @@ export class MockDrone {
       Math.abs(this.target.z - z) < 0.1;
     if (!reached) return false;
 
+    if (this.mode === 'RTL') {
+      this.land();
+      return false;
+    }
     this.target = null;
-    if (this.isComingDown) {
+    if (this.mode === 'LAND') {
       this.armed = false;
       this.mode = 'MANUAL';
     }

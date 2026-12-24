@@ -21,9 +21,9 @@ This is the web interface for controlling the SkyScout drone system using natura
 
 ## Prerequisites
 
-1. ROS2 Iron installed and sourced
-2. rosbridge_suite installed: `sudo apt install ros-iron-rosbridge-suite`
-3. Node.js 18+ and npm
+1. ROS2 Jazzy installed and sourced
+2. rosbridge_suite installed: `sudo apt install ros-jazzy-rosbridge-suite`
+3. Node.js 22 and npm
 
 ## Installation
 
@@ -59,6 +59,7 @@ The frontend subscribes to:
 - `/navigation/status` - Flight mode and status
 - `/mission_status` - Mission execution state
 - `/mission_plan` - Current mission plan
+- `/emergency_stop` - When the last stop was, so an older plan does not show as active
 - `/navigation/waypoint` - Waypoints, drawn on the map
 
 The frontend publishes to:

@@ -83,7 +83,7 @@ export const TEMPLATES: Template[] = [
     pattern: 'zigzag',
     altitude: 70,
     speed: 6,
-    radius: 300,
+    radius: 80,
   },
   {
     name: 'parking_count',
@@ -103,7 +103,7 @@ export const TEMPLATES: Template[] = [
     pattern: 'grid',
     altitude: 60,
     speed: 5,
-    radius: 150,
+    radius: 120,
   },
 ];
 
