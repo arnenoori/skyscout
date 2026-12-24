@@ -1,155 +1,58 @@
 # SkyScout
 
-SkyScout is a prototype ROS2 drone stack for turning natural-language commands into structured mission plans, then routing those plans through a mission planner, navigation bridge, perception node, and Next.js operator dashboard.
+Tell a drone what to do in plain English and watch it fly the mission.
 
-The repository is still a development prototype. It is useful for experimenting with the system architecture, ROS topic contracts, simulated navigation, and the web control surface. It is not ready for autonomous real-world flight without a full safety review, hardware integration, simulator validation, and regulatory compliance work.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-dark.webp">
+  <img src="docs/images/dashboard-light.webp" alt="The SkyScout dashboard: a street map with a simulated drone flying a spiral search, the mission on the left, and a command bar with a red Stop button below.">
+</picture>
 
-## What Is In This Repo
+A sentence goes to a language model, which turns it into a mission plan. Plain code checks the plan, works out the waypoints and flies them one by one.
 
-```text
-skyscout/
-├── ros_ws/
-│   └── src/
-│       ├── command_interface/    # Forwards web commands into ROS
-│       ├── llm_agent/            # Converts natural language to mission JSON
-│       ├── mission_planner/      # Expands mission plans into waypoints
-│       ├── navigation_bridge/    # Mock PX4/MAVLink-style navigation bridge
-│       ├── perception/           # Placeholder object-detection node
-│       └── skyscout_bringup/     # ROS launch file
-├── web_frontend/                 # Next.js operator dashboard
-├── tests/                        # Fast pure-Python unit tests
-├── docs/                         # Design notes and operating references
-└── test_system.py                # Manual ROS system smoke test
-```
+## Try it in a minute
 
-## Architecture
-
-```text
-Next.js dashboard
-  -> rosbridge websocket
-  -> command_interface
-  -> llm_agent
-  -> mission_planner
-  -> navigation_bridge
-  -> mock drone or future PX4/MAVLink adapter
-
-perception publishes detections back to mission_planner
-navigation_bridge publishes telemetry back to the dashboard
-```
-
-## Requirements
-
-For frontend development:
-
-- Node.js 22+
-- npm
-
-For ROS development:
-
-- Ubuntu 22.04
-- ROS2 Iron
-- `rosbridge_suite`
-- Python 3.10+
-- `colcon`
-
-For LLM-backed mission planning:
-
-- `OPENAI_API_KEY` or `GEMINI_API_KEY`
-
-## Frontend Setup
+You need Node.js 22.
 
 ```bash
-cd web_frontend
+git clone https://github.com/arnenoori/skyscout.git
+cd skyscout/web_frontend
 npm ci
 npm run dev
 ```
 
-The dashboard runs at `http://localhost:3000` and expects rosbridge at `ws://localhost:9090`.
+Open http://localhost:3000, pick an example and press Enter. With no ROS server running, a simulated drone flies inside the page. It uses the same flight patterns and limits as the ROS code, and picks a mission by keywords instead of asking a language model.
 
-Useful frontend checks:
+To run the ROS nodes with a language model, see [Getting started](docs/GETTING_STARTED.md).
 
-```bash
-npm run lint
-npm run typecheck
-npm run format:check
-npm run knip
-npm run doctor
-npm run audit
-npm run build
+## How it fits together
+
+```text
+dashboard (Next.js)
+   │  rosbridge
+command_interface ──► llm_agent ──► mission_planner ──► navigation_bridge ──► mock drone
+   │                                      ▲                     ▲
+   └──────────── emergency stop ──────────┴─────────────────────┘
 ```
 
-To run the complete frontend gate:
+The four boxes in the middle are ROS 2 nodes. They pass everything along as topics, apart from one service that switches between the mock and a real drone. [Architecture](docs/ARCHITECTURE.md) explains them, and the [API reference](docs/API_REFERENCE.md) lists every topic.
 
-```bash
-npm run verify
-```
+## What works, and what does not yet
 
-## ROS Setup
+This is a prototype. Every flight so far with this code is simulated.
 
-```bash
-cd ros_ws
-source /opt/ros/iron/setup.bash
-rosdep install --from-paths src --ignore-src -r -y --rosdistro iron
-colcon build --symlink-install
-source install/setup.bash
-```
+| Works | Not built |
+|---|---|
+| Sentence to mission plan, with OpenAI or Gemini | A connection to a real drone (PX4 over MAVLink) |
+| Grid, spiral, perimeter, zigzag, circle and polygon flights | Flying to GPS coordinates in a sentence: such missions climb and hover at home |
+| Emergency stop, 120 m ceiling, 500 m fence, flight home on a low battery | Finding objects with the camera |
+| Simulated low battery, GPS loss and obstacles | Checking the weather before takeoff |
 
-Start the ROS stack:
+Do not fly a real drone with this. It would need simulator tests, a manual override and a safety review first.
 
-```bash
-ros2 launch skyscout_bringup skyscout.launch.py
-```
+## More
 
-Start rosbridge in a separate terminal:
+- [Example sentences](docs/EXAMPLES.md)
+- [Hardware](docs/HARDWARE_SETUP.md) this is meant for
+- [Dashboard code](web_frontend/README.md)
 
-```bash
-ros2 launch rosbridge_server rosbridge_websocket_launch.xml
-```
-
-## Tests And Quality Gates
-
-Fast local Python tests do not require ROS:
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-Python lint/format checks:
-
-```bash
-python -m pip install -r requirements-dev.txt
-ruff check .
-ruff format --check .
-```
-
-ROS package tests:
-
-```bash
-cd ros_ws
-source /opt/ros/iron/setup.bash
-source install/setup.bash
-colcon test --event-handlers console_direct+
-colcon test-result --verbose
-```
-
-CI runs three jobs:
-
-- Web quality gates: npm install, ESLint, TypeScript, Prettier, Knip, React Doctor, npm audit, Next build
-- Python checks: Ruff and fast unit tests
-- ROS workspace: dependency install, colcon build, colcon test
-
-## Current Limitations
-
-- The navigation bridge uses `MockDrone` by default.
-- Real MAVLink/PX4 support is a placeholder.
-- The perception node publishes mock detections.
-- The LLM agent needs API keys and should be hardened before operational use.
-- Mission validation is intentionally conservative but not flight-certification-grade.
-
-## Safety
-
-Do not use this prototype for unsupervised real-world flight. Before hardware use, validate every mission path in simulation, verify geofencing and return-to-launch behavior, keep manual RC override available, and comply with local aviation rules.
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+MIT licence, see [LICENSE](LICENSE).

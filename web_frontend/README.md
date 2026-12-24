@@ -1,94 +1,25 @@
-# SkyScout Web Frontend
+# Dashboard
 
-This is the web interface for controlling the SkyScout drone system using natural language commands.
+The Next.js page that sends sentences to the drone and shows what it does. The [main README](../README.md) says how to start it.
 
-## Features
+## Where things are
 
-- **Natural Language Input**: Send commands in plain English
-- **Real-time Telemetry**: Monitor battery, position, altitude, and drone status
-- **Mission Monitoring**: Track mission planning and execution states
-- **2D Visualization**: View drone position and waypoints on a simple map
-- **Command History**: Keep track of sent commands
-- **Emergency Stop**: Quickly halt drone operations
+| Folder              | What it does                                                                                                                                  |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/components`    | The page: map, mission panel, command bar, telemetry, options                                                                                 |
+| `src/lib/drone`     | `controller.ts` holds everything the page shows and is the only way to talk to a drone. `rosbridge.ts` connects it to ROS                     |
+| `src/lib/simulator` | The drone that flies in the page when no ROS server answers                                                                                   |
+| `src/lib/map`       | Draws the drone, its trail and its waypoints with MapLibre                                                                                    |
+| `test`              | `npm test`. `parity.test.ts` runs the Python code (Python 3, no ROS) and fails if the simulator's patterns, templates or limits drift from it |
 
-## Tech Stack
+## When it flies which drone
 
-- **Next.js 15**: React framework with App Router
-- **shadcn/ui**: Modern UI components built on Radix UI
-- **Tailwind CSS**: Utility-first CSS framework
-- **roslib.js**: WebSocket connection to ROS2 via rosbridge
-- **TypeScript**: Type-safe development
+It looks for rosbridge at `ws://localhost:9090`. If nothing has ever answered, it flies the simulated drone. If a ROS server answered and then goes away, it keeps trying to reconnect and never swaps the drone by itself.
 
-## Prerequisites
+## Settings
 
-1. ROS2 Iron installed and sourced
-2. rosbridge_suite installed: `sudo apt install ros-iron-rosbridge-suite`
-3. Node.js 18+ and npm
+Street maps work on localhost without a key. For any other address, copy `.env.example` to `.env.local` and add yours. Without a key the page draws a plain grid.
 
-## Installation
+## Checks
 
-```bash
-npm install
-```
-
-## Development
-
-```bash
-npm run dev
-```
-
-The app will be available at http://localhost:3000
-
-## ROS2 Connection
-
-The frontend connects to ROS2 via rosbridge WebSocket on `ws://localhost:9090`.
-
-Make sure rosbridge is running:
-
-```bash
-ros2 launch rosbridge_server rosbridge_websocket_launch.xml
-```
-
-## Topics
-
-The frontend subscribes to:
-
-- `/navigation/battery_level` - Battery percentage
-- `/navigation/current_position` - Drone position
-- `/navigation/armed` - Armed status
-- `/navigation/status` - Flight mode and status
-- `/mission_status` - Mission execution state
-- `/mission_plan` - Current mission plan
-
-The frontend publishes to:
-
-- `/web_command` - Natural language commands
-
-## UI Components
-
-- **CommandInput**: Main input for natural language commands
-- **TelemetryDisplay**: Shows real-time drone telemetry
-- **MissionStatus**: Displays current mission state and details
-- **DroneMap**: 2D visualization of drone position
-- **CommandHistory**: List of previously sent commands
-
-## Running the Complete System
-
-Use the launch script from the project root:
-
-```bash
-../launch_system.sh
-```
-
-This will start:
-
-1. All ROS2 nodes
-2. rosbridge WebSocket server
-3. Web development server
-
-## Build for Production
-
-```bash
-npm run build
-npm start
-```
+`npm run verify` runs the same checks as the web job in CI: lint, types, formatting, unused code, tests, React Doctor, audit and build.
