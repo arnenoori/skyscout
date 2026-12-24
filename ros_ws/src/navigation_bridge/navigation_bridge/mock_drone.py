@@ -125,11 +125,11 @@ class MockDrone:
         return True
 
     def return_to_launch(self) -> bool:
-        """Return to home position."""
+        """Fly home at this height. It comes down once it is there."""
         self.target_position = {
             "lat": self.home_position["lat"],
             "lon": self.home_position["lon"],
-            "alt": 0,
+            "alt": self.position["alt"],
         }
         self.target_reached = False
         self.mode = DroneMode.RTL
@@ -152,6 +152,7 @@ class MockDrone:
                 DroneMode.LAND,
             ):
                 self.return_to_launch()
+                return  # Report the flight home before a landing can follow
 
         # Update position if we have a target
         if self.target_position and not self.target_reached:
@@ -216,7 +217,7 @@ class MockDrone:
             # Reached horizontal target
             if abs(alt_diff) < 0.1:
                 self.target_reached = True
-                if self.mode == DroneMode.RTL and self.position["alt"] < 0.5:
+                if self.mode == DroneMode.RTL:
                     self.land()
 
     def _calculate_distance(

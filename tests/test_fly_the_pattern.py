@@ -94,6 +94,7 @@ class FlyThePatternTest(FlightTest):
         self.simulate("SIMULATE:BATTERY:15")
         self.graph.run(0.5)
         self.assertEqual(self.bridge.drone.mode.value, "RTL")
+        self.assertRegex(self.status()["message"], r"home by itself after \d+ of 37 ")
         self.assertFalse(self.bridge.drone.goto(37.4419, -122.1430, 30))
         self.graph.run(90)
 

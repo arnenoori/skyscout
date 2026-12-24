@@ -110,7 +110,10 @@ export class Simulator implements DroneLink {
     const [, scenario, value] = text.split(':');
     const drone = this.#drone;
     if (scenario === 'BATTERY') {
-      drone.battery = Math.max(0, Math.min(100, Number(value)));
+      const level = parseFloat(value);
+      if (!Number.isNaN(level)) {
+        drone.battery = Math.max(0, Math.min(100, level));
+      }
     } else if (scenario === 'GPS' && drone.armed) {
       drone.land();
     } else if (scenario === 'OBSTACLE' && !drone.isComingDown) {
@@ -191,7 +194,13 @@ export class Simulator implements DroneLink {
         `Landed. Reached ${reached} of ${reached} waypoints`
       );
     } else if (mission.state !== 'IDLE') {
-      if (mode === 'RTL') this.#abort('The drone is flying home by itself');
+      if (mode === 'RTL') {
+        const flown =
+          mission.state === 'EXECUTING'
+            ? ` after ${mission.next - 1} of ${mission.waypoints.length} waypoints`
+            : '';
+        this.#abort(`The drone is flying home by itself${flown}`);
+      }
       if (mode === 'LAND') this.#abort('The drone is landing by itself');
       // Just off the ground, it is down again before LAND was ever reported.
       const wasFlying =

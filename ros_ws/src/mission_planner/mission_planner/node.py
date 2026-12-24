@@ -320,9 +320,11 @@ class MissionPlannerNode(Node):
         if action == "mode_change":
             mode = self.drone_mode = status["mode"]
             if flying and mode == "RTL":
-                self.end_mission(
-                    MissionState.ABORTED, "The drone is flying home by itself"
-                )
+                message = "The drone is flying home by itself"
+                if self.current_state == MissionState.EXECUTING:
+                    total = len(self.waypoints)
+                    message += f" after {self.reached_count} of {total} waypoints"
+                self.end_mission(MissionState.ABORTED, message)
             elif flying and mode == "LAND":
                 self.end_mission(MissionState.ABORTED, "The drone is landing by itself")
             elif self.current_state == MissionState.LANDING and mode == "MANUAL":
