@@ -35,6 +35,7 @@ class FakeDrone implements DroneLink {
 }
 
 let attempts: LinkEvents[];
+let simulators: LinkEvents[];
 let savedMode: ConnectionMode;
 let controller: DroneController;
 
@@ -49,9 +50,11 @@ const settle = () => new Promise<void>((resolve) => process.nextTick(resolve));
 beforeEach(() => {
   mock.timers.enable({ apis: ['setTimeout'] });
   attempts = [];
+  simulators = [];
   savedMode = 'mock';
   controller = new DroneController({
-    openLink: (events) => attempts.push(events),
+    openRos: (events) => attempts.push(events),
+    openSimulator: (events) => simulators.push(events),
     loadMode: () => savedMode,
     saveMode: (mode) => (savedMode = mode),
   });
@@ -75,6 +78,7 @@ test('shows no telemetry before the drone reports, or after it is gone', () => {
 });
 
 test('retries a lost connection with a growing delay, capped at 30 s', () => {
+  connectDrone();
   for (const delay of [1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
     const before = attempts.length;
     attempts.at(-1)!.onClose();
@@ -86,11 +90,54 @@ test('retries a lost connection with a growing delay, capped at 30 s', () => {
 });
 
 test('stops retrying once the user disconnects', () => {
+  connectDrone();
   attempts[0].onClose();
   controller.disconnect();
   mock.timers.tick(60_000);
   assert.equal(attempts.length, 1);
   assert.equal(controller.getState().link, 'disconnected');
+});
+
+test('flies a simulated drone when no ROS server has ever answered', () => {
+  attempts[0].onClose();
+  assert.equal(simulators.length, 1);
+  simulators[0].onOpen(new FakeDrone());
+  assert.equal(controller.getState().source, 'browser');
+  assert.equal(controller.getState().link, 'connected');
+});
+
+test('the drone in the page is never shown as real', async () => {
+  savedMode = 'real';
+  connectDrone();
+  await settle();
+  assert.equal(controller.getState().mode, 'real');
+
+  controller.flySimulator();
+  simulators[0].onOpen(new FakeDrone());
+  assert.equal(controller.getState().mode, 'mock');
+});
+
+test('a different drone starts without the old route', () => {
+  const drone = connectDrone();
+  drone.reportJson('/mission_plan', { mission_type: 'map' });
+  drone.report('/navigation/waypoint', { x: 1, y: 2, z: 3 });
+  controller.flySimulator();
+  simulators[0].onOpen(new FakeDrone());
+  const { plan, waypoints, trail } = controller.getState();
+  assert.deepEqual(
+    { plan, waypoints, trail },
+    { plan: null, waypoints: [], trail: [] }
+  );
+});
+
+test('never swaps a lost ROS drone for a simulated one by itself', () => {
+  connectDrone();
+  attempts[0].onClose();
+  mock.timers.tick(60_000);
+  assert.equal(simulators.length, 0);
+
+  controller.flySimulator();
+  assert.equal(simulators.length, 1);
 });
 
 test('closes a link that opens after the user gave up on it', () => {
@@ -107,6 +154,15 @@ test('a command waits for its plan, not for a fixed time', () => {
   assert.equal(controller.getState().pendingCommand, 'Count cars');
 
   drone.reportJson('/mission_plan', { mission_type: 'count' });
+  assert.equal(controller.getState().pendingCommand, null);
+  mock.timers.tick(60_000);
+  assert.equal(controller.getState().commandError, null);
+});
+
+test('a plan that arrives while the command is being sent counts', () => {
+  const drone = connectDrone();
+  drone.publish = () => drone.reportJson('/mission_plan', {});
+  controller.sendCommand('Count cars');
   assert.equal(controller.getState().pendingCommand, null);
   mock.timers.tick(60_000);
   assert.equal(controller.getState().commandError, null);

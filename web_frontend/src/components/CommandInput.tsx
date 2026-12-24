@@ -103,7 +103,7 @@ export function CommandInput() {
           {error ??
             (isWaiting
               ? 'Waiting for a mission plan…'
-              : !connected && 'Connect to ROS to send commands')}
+              : !connected && 'Connect to a drone to send commands')}
         </p>
 
         {/* Example Commands */}

@@ -81,6 +81,15 @@ export function MissionStatus() {
                 </p>
               </div>
 
+              {missionPlan.matched_template !== undefined && (
+                <p className="text-sm text-muted-foreground">
+                  {missionPlan.matched_template
+                    ? `Matched to the ${missionPlan.matched_template.replaceAll('_', ' ')} template by keywords.`
+                    : 'No template matched, so this is a plain grid search.'}{' '}
+                  A ROS server would ask a language model.
+                </p>
+              )}
+
               {missionPlan.parameters && (
                 <div>
                   <p className="text-sm text-muted-foreground">Parameters</p>

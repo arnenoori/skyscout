@@ -18,6 +18,8 @@ export interface MissionPlan {
     speed: number;
     coverage_area?: { radius?: number };
   };
+  /** Set by the simulator in the browser: the template it matched, if any. */
+  matched_template?: string | null;
 }
 
 export type ConnectionMode = 'mock' | 'real';
@@ -45,6 +47,8 @@ export interface LinkEvents {
 
 export interface DroneState {
   link: 'connecting' | 'connected' | 'retrying' | 'disconnected';
+  /** Where the drone lives: behind a ROS server, or inside this page. */
+  source: 'ros' | 'browser';
   mode: ConnectionMode;
   /** Why the drone refused the last mode switch. */
   modeNotice: string | null;
