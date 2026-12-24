@@ -143,10 +143,10 @@ CI runs three jobs:
 
 ## Current Limitations
 
-- The navigation bridge uses `MockDrone` by default.
+- The navigation bridge always flies `MockDrone`.
 - Real MAVLink/PX4 support is a placeholder.
-- The perception node publishes mock detections.
-- The LLM agent needs API keys and should be hardened before operational use.
+- The perception node only makes up detections. The launch file leaves it out, and on Jazzy it crashes on its first image.
+- Without an API key, the LLM agent turns every sentence into the same small grid search.
 - Mission validation is intentionally conservative but not flight-certification-grade.
 
 ## Safety

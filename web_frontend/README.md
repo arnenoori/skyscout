@@ -23,7 +23,7 @@ This is the web interface for controlling the SkyScout drone system using natura
 
 1. ROS2 Jazzy installed and sourced
 2. rosbridge_suite installed: `sudo apt install ros-jazzy-rosbridge-suite`
-3. Node.js 18+ and npm
+3. Node.js 22 and npm
 
 ## Installation
 
