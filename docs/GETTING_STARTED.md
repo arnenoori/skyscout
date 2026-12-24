@@ -55,9 +55,10 @@ cd web_frontend && npm run dev
 |---|---|
 | Dashboard | `cd web_frontend && npm run verify` |
 | Python, no ROS needed | `pip install -r requirements-dev.txt`, then `ruff check .`, `ruff format --check .` and `python -m unittest discover -s tests` |
+| ROS linters | after `colcon build`, run `colcon test` and `colcon test-result --verbose` in `ros_ws` |
 | Real nodes, mock drone | after `colcon build` and `source install/setup.bash`, run `./smoke_test.sh` in `ros_ws` |
 | A live model, costs a little | `python try_llm.py` in `ros_ws/src/llm_agent` |
 
-The Python tests run the real nodes on small stand-ins for ROS (`tests/ros_stubs.py`). CI runs the first three.
+The Python tests run the real nodes on small stand-ins for ROS (`tests/ros_stubs.py`). CI runs the first four.
 
 `python test_system.py "Inspect the roof"` sends one sentence to a running stack and prints what happens.
