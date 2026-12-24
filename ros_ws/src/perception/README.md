@@ -1,27 +1,3 @@
-# Perception
+# perception
 
-Real-time object detection using YOLO or similar models for identifying mission targets.
-
-## Overview
-
-Processes camera images to detect and track objects specified in the mission plan.
-
-## Topics
-
-**Subscribers:**
-- `/camera/image_raw` (sensor_msgs/Image) - Camera feed
-
-**Publishers:**
-- `/detected_objects` (vision_msgs/Detection2DArray) - Detected objects with bounding boxes
-
-## Parameters
-
-- `confidence_threshold` - Minimum detection confidence (default: 0.5)
-- `model_path` - Path to YOLO model weights
-
-## Performance
-
-Optimized for Raspberry Pi 5:
-- Target: 10 FPS processing
-- Uses model quantization
-- Supports batch processing
+A placeholder for object detection. It is meant to answer every image on `/camera/image_raw` with one made-up "vehicle" on `/detected_objects`, but it crashes on the first image on Jazzy, because it uses field names from an older `vision_msgs`. The launch file does not start it, and the `confidence_threshold` and `model_path` parameters have no effect.

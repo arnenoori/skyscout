@@ -54,6 +54,24 @@ class MockDroneTest(unittest.TestCase):
         self.assertEqual(drone.target_position["lat"], drone.home_position["lat"])
         self.assertEqual(drone.target_position["lon"], drone.home_position["lon"])
 
+    def test_it_flies_home_at_its_height_and_comes_down_there(self):
+        drone = MockDrone()
+        drone.arm()
+        home = drone.home_position
+        drone.position = {"lat": home["lat"] + 100 / 111111, "lon": home["lon"]}
+        drone.position["alt"] = 30.0
+        drone.battery_percent = 15
+
+        for _ in range(1000):
+            drone.last_update_time -= 0.1
+            drone.update()
+            metres = (drone.position["lat"] - home["lat"]) * 111111
+            if metres > 1:
+                self.assertEqual(drone.position["alt"], 30.0)
+
+        self.assertLess(drone.position["alt"], 0.1)
+        self.assertFalse(drone.is_armed)
+
     def test_simulation_commands_are_bounded(self):
         drone = MockDrone()
 

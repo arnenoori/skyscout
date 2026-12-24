@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import type { MissionPlan, Position } from '../src/lib/drone/types.ts';
-import { planFromSentence } from '../src/lib/simulator/missions.ts';
+import { planFromSentence, TEMPLATES } from '../src/lib/simulator/missions.ts';
 import { Simulator } from '../src/lib/simulator/simulator.ts';
 
 let simulator: Simulator;
@@ -64,7 +64,10 @@ test('a low battery sends it home, and the next mission can start', () => {
   fly(90);
   assert.ok(Math.hypot(position.x, position.y) <= 0.5);
   assert.equal(position.z, 0);
-  assert.equal(statuses.at(-1)!.message, 'The drone is flying home by itself');
+  assert.match(
+    statuses.at(-1)!.message,
+    /^The drone is flying home by itself after \d+ of 5 waypoints$/
+  );
 
   say('Count cars');
   fly(10);
@@ -191,4 +194,56 @@ test('a named pattern wins, and an unknown sentence becomes a grid search', () =
   assert.equal(plan.target_description, 'Hello drone');
   assert.equal(plan.parameters.altitude, 20);
   assert.equal(plan.parameters.coverage_area.radius, 50);
+});
+
+test('it flies home at its height and comes down there', () => {
+  say('Patrol the property perimeter');
+  fly(60);
+  const height = position.z;
+  say('SIMULATE:BATTERY:15');
+  while (Math.hypot(position.x, position.y) > 1) {
+    fly(0.1);
+    assert.equal(position.z, height);
+  }
+  fly(30);
+  assert.equal(position.z, 0);
+  assert.equal(armed, false);
+});
+
+test('a battery level that is not a number changes nothing', () => {
+  say('Count cars');
+  fly(10);
+  const before = battery;
+  for (const typed of [
+    'SIMULATE:BATTERY',
+    'SIMULATE:BATTERY:',
+    'SIMULATE:BATTERY:15%',
+    'SIMULATE:BATTERY:abc',
+  ]) {
+    say(typed);
+    fly(0.1);
+  }
+  assert.ok(battery > before - 1 && battery <= before);
+});
+
+test('one battery is enough for every template', () => {
+  for (const { name, keywords } of TEMPLATES) {
+    const [keyword] = /[a-z0-9]+/i.exec(keywords.source.slice(3))!;
+    assert.equal(planFromSentence(keyword).matched_template, name);
+    say(keyword);
+    fly(900);
+    assert.equal(statuses.at(-1)!.state, 'COMPLETED', name);
+  }
+});
+
+test('the simulator says when a stop was, as command_interface does', () => {
+  const seen: number[] = [];
+  simulator.subscribe('/emergency_stop', '', (m) =>
+    seen.push((m as { data: number }).data)
+  );
+  simulator.subscribe('/mission_plan', '', (m) =>
+    seen.push(JSON.parse((m as { data: string }).data).sent_at)
+  );
+  for (const text of ['Count cars', 'EMERGENCY STOP', 'Count cars']) say(text);
+  assert.deepEqual(seen, [1, 2, 3]);
 });

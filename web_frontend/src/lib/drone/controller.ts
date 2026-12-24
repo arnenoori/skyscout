@@ -1,3 +1,4 @@
+import { isStopRequest } from './stop-request.ts';
 import type {
   ConnectionMode,
   DroneLink,
@@ -13,7 +14,6 @@ const MAX_TRAIL_POINTS = 2000;
 const TRAIL_SPACING = 1;
 const PLAN_TIMEOUT_MS = 30_000;
 const MAX_RETRY_MS = 30_000;
-export const TYPED_STOP = /^\s*(emergency\s+)?stop(\s+now)?[\s.!]*$/i;
 
 const NO_CONTACT = {
   battery: null,
@@ -65,9 +65,11 @@ export class DroneController {
   /** Goes up with every connection, so events from an older one are ignored. */
   #session = 0;
   #failedAttempts = 0;
-  /** After a stop, only the plan for a newer command counts. */
-  #isStopped = false;
-  #commandSinceStop: string | null = null;
+  /**
+   * When the last stop was, on the drone's clock. A plan for an older sentence
+   * does not count.
+   */
+  #stoppedAt = -Infinity;
   /** Once a ROS server has answered, its drone is never swapped for another. */
   #hasMetRos = false;
   #retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -106,7 +108,7 @@ export class DroneController {
 
   sendCommand = (text: string) => {
     // Nobody who types "stop" wants a mission planned for it.
-    if (TYPED_STOP.test(text)) return this.emergencyStop();
+    if (isStopRequest(text)) return this.emergencyStop();
     // A command for the simulator itself, such as SIMULATE:BATTERY:100.
     if (text.startsWith('SIMULATE:')) return this.#publish(text);
 
@@ -133,15 +135,12 @@ export class DroneController {
           'No plan came back after 30 seconds. Check that the LLM agent is running, then send it again.',
       });
     }, PLAN_TIMEOUT_MS);
-    this.#commandSinceStop = text;
     this.#publish(text);
     return true;
   };
 
   emergencyStop = () => {
     if (!this.#publish('EMERGENCY STOP')) return false;
-    this.#isStopped = true;
-    this.#commandSinceStop = null;
     clearTimeout(this.#planTimer);
     this.#set({ pendingCommand: null, commandError: null });
     return true;
@@ -193,12 +192,8 @@ export class DroneController {
 
   /** The planner ignores such a plan too, so it must not look active here. */
   #isFromBeforeStop(plan: Record<string, unknown>) {
-    if (!this.#isStopped) return false;
-    if (this.#commandSinceStop === null) return true;
-    return (
-      typeof plan.command === 'string' &&
-      plan.command !== this.#commandSinceStop
-    );
+    const sentAt = typeof plan.sent_at === 'number' ? plan.sent_at : 0;
+    return sentAt <= this.#stoppedAt;
   }
 
   #dropLink() {
@@ -235,6 +230,7 @@ export class DroneController {
         // Another drone starts with a clean map, and in the page it is always
         // another one.
         const isSameDrone = source === 'ros' && this.#state.source === 'ros';
+        if (!isSameDrone) this.#stoppedAt = -Infinity;
         this.#set({
           link: 'connected',
           source,
@@ -325,10 +321,16 @@ export class DroneController {
       });
     });
 
+    on('/emergency_stop', 'std_msgs/Float64', (message) => {
+      this.#stoppedAt = (message as { data: number }).data;
+      // Also when another dashboard stopped it: our plan will not count.
+      clearTimeout(this.#planTimer);
+      this.#set({ pendingCommand: null, commandError: null });
+    });
+
     on('/mission_plan', 'std_msgs/String', (message) => {
       const plan = parseJson(message);
       if (!plan || this.#isFromBeforeStop(plan)) return;
-      this.#isStopped = false;
       // A late plan for an older command does not end the wait for this one.
       const lastCommand = this.#state.commands.at(-1)?.text;
       const isAwaited =
