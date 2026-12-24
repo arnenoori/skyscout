@@ -10,10 +10,11 @@
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "test": "node --test \"test/**/*.test.ts\"",
     "knip": "knip",
     "doctor": "react-doctor --full --fail-on warning .",
     "audit": "npm audit --omit=dev",
-    "verify": "npm run lint && npm run typecheck && npm run format:check && npm run knip && npm run doctor && npm run audit && npm run build"
+    "verify": "npm run lint && npm run typecheck && npm run format:check && npm run knip && npm test && npm run doctor && npm run audit && npm run build"
   },
   "overrides": {
     "postcss": "^8.5.15"

@@ -1,0 +1,260 @@
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, mock, test } from 'node:test';
+import { DroneController } from '../src/lib/drone/controller.ts';
+import type {
+  ConnectionMode,
+  DroneLink,
+  LinkEvents,
+} from '../src/lib/drone/types.ts';
+
+class FakeDrone implements DroneLink {
+  sent: string[] = [];
+  closed = false;
+  refusesReal = false;
+  #topics = new Map<string, (message: unknown) => void>();
+
+  publish(_topic: string, data: string) {
+    this.sent.push(data);
+  }
+  subscribe(topic: string, _type: string, handle: (m: unknown) => void) {
+    this.#topics.set(topic, handle);
+  }
+  async setMock(isMock: boolean) {
+    const success = isMock || !this.refusesReal;
+    return { success, message: success ? 'ok' : 'No real drone is connected' };
+  }
+  close() {
+    this.closed = true;
+  }
+  report(topic: string, message: unknown) {
+    this.#topics.get(topic)?.(message);
+  }
+  reportJson(topic: string, value: unknown) {
+    this.report(topic, { data: JSON.stringify(value) });
+  }
+}
+
+let attempts: LinkEvents[];
+let savedMode: ConnectionMode;
+let controller: DroneController;
+
+function connectDrone() {
+  const drone = new FakeDrone();
+  attempts.at(-1)!.onOpen(drone);
+  return drone;
+}
+
+const settle = () => new Promise<void>((resolve) => process.nextTick(resolve));
+
+beforeEach(() => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  attempts = [];
+  savedMode = 'mock';
+  controller = new DroneController({
+    openLink: (events) => attempts.push(events),
+    loadMode: () => savedMode,
+    saveMode: (mode) => (savedMode = mode),
+  });
+  controller.connect();
+});
+
+afterEach(() => mock.timers.reset());
+
+test('shows no telemetry before the drone reports, or after it is gone', () => {
+  assert.equal(controller.getState().battery, null);
+
+  const drone = connectDrone();
+  drone.report('/navigation/battery_level', { data: 87.4 });
+  drone.report('/navigation/current_position', { x: 1, y: 2, z: 3 });
+  assert.equal(controller.getState().battery, 87);
+
+  attempts[0].onClose();
+  assert.equal(controller.getState().battery, null);
+  assert.equal(controller.getState().position, null);
+  assert.equal(controller.getState().link, 'retrying');
+});
+
+test('retries a lost connection with a growing delay, capped at 30 s', () => {
+  for (const delay of [1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
+    const before = attempts.length;
+    attempts.at(-1)!.onClose();
+    mock.timers.tick(delay - 1);
+    assert.equal(attempts.length, before);
+    mock.timers.tick(1);
+    assert.equal(attempts.length, before + 1);
+  }
+});
+
+test('stops retrying once the user disconnects', () => {
+  attempts[0].onClose();
+  controller.disconnect();
+  mock.timers.tick(60_000);
+  assert.equal(attempts.length, 1);
+  assert.equal(controller.getState().link, 'disconnected');
+});
+
+test('closes a link that opens after the user gave up on it', () => {
+  controller.disconnect();
+  const drone = connectDrone();
+  assert.equal(drone.closed, true);
+  assert.equal(controller.getState().link, 'disconnected');
+});
+
+test('a command waits for its plan, not for a fixed time', () => {
+  const drone = connectDrone();
+  controller.sendCommand('Count cars');
+  mock.timers.tick(10_000);
+  assert.equal(controller.getState().pendingCommand, 'Count cars');
+
+  drone.reportJson('/mission_plan', { mission_type: 'count' });
+  assert.equal(controller.getState().pendingCommand, null);
+  mock.timers.tick(60_000);
+  assert.equal(controller.getState().commandError, null);
+});
+
+test('a command without a plan ends in an error', () => {
+  connectDrone();
+  controller.sendCommand('Count cars');
+  mock.timers.tick(30_000);
+  assert.equal(controller.getState().pendingCommand, null);
+  assert.match(controller.getState().commandError!, /No plan came back/);
+});
+
+test('stop goes out while a command is still waiting', () => {
+  const drone = connectDrone();
+  controller.sendCommand('Count cars');
+  controller.emergencyStop();
+  assert.deepEqual(drone.sent, ['Count cars', 'EMERGENCY STOP']);
+  assert.equal(controller.getState().pendingCommand, null);
+});
+
+test('a plan from before the stop does not come back to life', () => {
+  const drone = connectDrone();
+  controller.sendCommand('Count cars');
+  controller.emergencyStop();
+  drone.reportJson('/mission_plan', { command: 'Count cars' });
+  assert.equal(controller.getState().plan, null);
+
+  controller.sendCommand('Inspect the roof');
+  drone.reportJson('/mission_plan', { command: 'Count cars' });
+  assert.equal(controller.getState().plan, null);
+  assert.equal(controller.getState().pendingCommand, 'Inspect the roof');
+  drone.reportJson('/mission_plan', { command: 'Inspect the roof' });
+  assert.equal(controller.getState().pendingCommand, null);
+});
+
+test('a typed stop is the stop, not a mission', () => {
+  const drone = connectDrone();
+  for (const text of [
+    'Emergency stop',
+    ' STOP! ',
+    'emergency  stop.',
+    'stop now',
+  ]) {
+    controller.sendCommand(text);
+  }
+  assert.deepEqual(drone.sent, Array(4).fill('EMERGENCY STOP'));
+  assert.equal(controller.getState().pendingCommand, null);
+
+  controller.sendCommand('Stop at the gate and count cars');
+  assert.equal(drone.sent.at(-1), 'Stop at the gate and count cars');
+});
+
+test('a late plan for an older command does not end the wait', () => {
+  const drone = connectDrone();
+  controller.sendCommand('Count cars');
+  mock.timers.tick(30_000);
+  controller.sendCommand('Inspect the roof');
+  drone.reportJson('/mission_plan', { command: 'Count cars' });
+  assert.equal(controller.getState().pendingCommand, 'Inspect the roof');
+  drone.reportJson('/mission_plan', { command: 'Inspect the roof' });
+  assert.equal(controller.getState().pendingCommand, null);
+});
+
+test('a lost command is still reported after the reconnect', () => {
+  connectDrone();
+  controller.sendCommand('Count cars');
+  attempts.at(-1)!.onClose();
+  mock.timers.tick(1000);
+  connectDrone();
+  assert.match(controller.getState().commandError!, /dropped before a plan/);
+});
+
+test('answers and events from an older connection are ignored', async () => {
+  const drone = connectDrone();
+  let answer: (value: { success: boolean; message: string }) => void;
+  drone.setMock = () => new Promise((resolve) => (answer = resolve));
+  const asked = controller.setMode('real');
+  attempts[0].onClose();
+  mock.timers.tick(1000);
+  const next = connectDrone();
+  answer!({ success: true, message: '' });
+  await asked;
+  assert.equal(controller.getState().mode, 'mock');
+
+  drone.report('/navigation/battery_level', { data: 5 });
+  assert.equal(controller.getState().battery, null);
+  attempts[0].onClose();
+  assert.equal(controller.getState().link, 'connected');
+  assert.equal(next.closed, false);
+});
+
+test('nothing is recorded as sent without a connection', () => {
+  assert.equal(controller.sendCommand('Count cars'), false);
+  assert.equal(controller.getState().commands.length, 0);
+  assert.match(controller.getState().commandError!, /Not sent/);
+});
+
+test('the mode follows the answer of the drone', async () => {
+  const drone = connectDrone();
+  drone.refusesReal = true;
+  await controller.setMode('real');
+  assert.equal(controller.getState().mode, 'mock');
+  assert.equal(controller.getState().modeNotice, 'No real drone is connected');
+
+  drone.refusesReal = false;
+  await controller.setMode('real');
+  assert.equal(controller.getState().mode, 'real');
+  assert.equal(controller.getState().modeNotice, null);
+});
+
+test('asks for the saved mode again on every connection', async () => {
+  savedMode = 'real';
+  connectDrone();
+  await settle();
+  assert.equal(controller.getState().mode, 'real');
+});
+
+test('only a mode change sets the flight mode', () => {
+  const drone = connectDrone();
+  drone.reportJson('/navigation/status', {
+    action: 'mode_changed',
+    mode: 'mock',
+  });
+  assert.equal(controller.getState().flightMode, null);
+  drone.reportJson('/navigation/status', {
+    action: 'mode_change',
+    mode: 'RTL',
+  });
+  assert.equal(controller.getState().flightMode, 'RTL');
+});
+
+test('waypoints keep their number, and a new plan clears the route', () => {
+  const drone = connectDrone();
+  for (let x = 0; x < 12; x++) {
+    drone.report('/navigation/waypoint', { x, y: 0, z: 50 });
+  }
+  const numbers = controller.getState().waypoints.map((w) => w.number);
+  assert.deepEqual(numbers, [3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+
+  drone.reportJson('/mission_plan', { mission_type: 'map' });
+  assert.deepEqual(controller.getState().waypoints, []);
+});
+
+test('survives a message that is not JSON', () => {
+  const log = mock.method(console, 'error', () => {});
+  const drone = connectDrone();
+  drone.report('/mission_plan', { data: 'not json' });
+  assert.equal(controller.getState().plan, null);
+  log.mock.restore();
+});

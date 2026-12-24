@@ -2,19 +2,12 @@
 
 import React from 'react';
 import { Clock } from 'lucide-react';
+import { useDrone } from '@/lib/drone/drone-context';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 
-interface Command {
-  id: string;
-  text: string;
-  timestamp: Date;
-}
+export function CommandHistory() {
+  const commands = useDrone((state) => state.commands);
 
-interface CommandHistoryProps {
-  commands: Command[];
-}
-
-export function CommandHistory({ commands }: CommandHistoryProps) {
   return (
     <Card>
       <CardHeader>
@@ -37,7 +30,7 @@ export function CommandHistory({ commands }: CommandHistoryProps) {
                 <div key={cmd.id} className="p-2 rounded-md bg-muted/50">
                   <p className="text-sm">{cmd.text}</p>
                   <p className="text-xs text-muted-foreground">
-                    {cmd.timestamp.toLocaleTimeString()}
+                    {cmd.sentAt.toLocaleTimeString()}
                   </p>
                 </div>
               ))

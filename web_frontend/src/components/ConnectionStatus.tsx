@@ -4,18 +4,14 @@ import React from 'react';
 import { Wifi, WifiOff, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { useROS } from '@/contexts/ROSContext';
+import { useDrone, useDroneController } from '@/lib/drone/drone-context';
 
 export function ConnectionStatus() {
-  const { connected, connect, disconnect, connectionMode } = useROS();
-  const [isConnecting, setIsConnecting] = React.useState(false);
-
-  const handleConnect = async () => {
-    setIsConnecting(true);
-    connect();
-    // Give it 2 seconds to connect
-    setTimeout(() => setIsConnecting(false), 2000);
-  };
+  const { connect, disconnect } = useDroneController();
+  const link = useDrone((state) => state.link);
+  const connectionMode = useDrone((state) => state.mode);
+  const connected = link === 'connected';
+  const isConnecting = link === 'connecting';
 
   return (
     <Card>
@@ -32,13 +28,15 @@ export function ConnectionStatus() {
               <p className="text-sm text-muted-foreground">
                 {connected
                   ? `Connected (${connectionMode} mode)`
-                  : 'Not connected'}
+                  : link === 'retrying'
+                    ? 'No answer, trying again…'
+                    : 'Not connected'}
               </p>
             </div>
           </div>
 
           {!connected ? (
-            <Button onClick={handleConnect} disabled={isConnecting} size="sm">
+            <Button onClick={connect} disabled={isConnecting} size="sm">
               {isConnecting ? (
                 <>
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" />
