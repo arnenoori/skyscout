@@ -15,7 +15,7 @@ export function ConnectionModeSelector() {
   };
 
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <div className="flex items-center gap-2">
         <Cpu
           className={`h-4 w-4 ${isMock ? 'text-primary' : 'text-muted-foreground'}`}
@@ -45,7 +45,7 @@ export function ConnectionModeSelector() {
       </div>
 
       {isMock && (
-        <Badge variant="warning" className="ml-2">
+        <Badge variant="warning" className="whitespace-nowrap sm:ml-2">
           SIMULATION MODE
         </Badge>
       )}

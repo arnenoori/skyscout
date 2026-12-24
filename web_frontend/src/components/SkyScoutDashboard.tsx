@@ -33,14 +33,14 @@ export function SkyScoutDashboard() {
       <div className="min-h-screen bg-background">
         <header className="sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
           <div className="container mx-auto p-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
               <div>
                 <h1 className="text-2xl font-bold text-primary">SkyScout</h1>
                 <p className="text-sm text-muted-foreground">
                   Natural Language Drone Control
                 </p>
               </div>
-              <div className="flex items-center gap-4">
+              <div className="flex items-center gap-2 sm:gap-4">
                 <ConnectionModeSelector />
                 <ThemeToggle />
               </div>
