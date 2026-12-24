@@ -64,7 +64,7 @@ npm ci
 npm run dev
 ```
 
-The dashboard runs at `http://localhost:3000` and expects rosbridge at `ws://localhost:9090`.
+The dashboard runs at `http://localhost:3000` and looks for rosbridge at `ws://localhost:9090`. If no ROS server answers, it flies a simulated drone inside the page.
 
 Useful frontend checks:
 
