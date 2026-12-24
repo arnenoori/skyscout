@@ -18,9 +18,9 @@ jobs:
       run:
         working-directory: web_frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -39,9 +39,9 @@ jobs:
     name: Python checks
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -54,32 +54,33 @@ jobs:
 
   ros:
     name: ROS workspace
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
+    container: ros:jazzy-ros-base
+    defaults:
+      run:
+        shell: bash
+        working-directory: ros_ws
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: ros-tooling/setup-ros@v0.7
-        with:
-          required-ros-distributions: iron
-
-      - name: Install ROS dependencies
+      - name: Install dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y python3-rosdep
-          sudo rosdep init || true
+          apt-get update
+          apt-get install -y python3-pip
           rosdep update
-          rosdep install --from-paths ros_ws/src --ignore-src -r -y --rosdistro iron
+          rosdep install --from-paths src --ignore-src -y
+          # Not packaged for Ubuntu, or too old there. pip cannot replace what
+          # apt installed, so it puts its own versions next to it.
+          pip install --break-system-packages --ignore-installed \
+            -r src/llm_agent/requirements.txt
 
       - name: Build
         run: |
-          cd ros_ws
-          source /opt/ros/iron/setup.bash
-          colcon build --event-handlers console_direct+
+          source /opt/ros/jazzy/setup.bash
+          colcon build --symlink-install
 
-      - name: Test
+      - name: Fly a mission on the mock drone
         run: |
-          cd ros_ws
-          source /opt/ros/iron/setup.bash
+          source /opt/ros/jazzy/setup.bash
           source install/setup.bash
-          colcon test --event-handlers console_direct+
-          colcon test-result --verbose
+          ./smoke_test.sh

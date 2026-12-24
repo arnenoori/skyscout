@@ -15,7 +15,7 @@ trap cleanup EXIT INT TERM
 # Check if ROS2 is sourced
 if [ -z "$ROS_DISTRO" ]; then
     echo "Sourcing ROS2..."
-    source /opt/ros/iron/setup.bash
+    source /opt/ros/jazzy/setup.bash
 fi
 
 # Source workspace
