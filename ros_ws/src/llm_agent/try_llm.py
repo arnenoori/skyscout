@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Send five sentences to the real model and print the plans. Costs a few cents.
 
-Needs OPENAI_API_KEY or GEMINI_API_KEY and the packages listed in setup.py:
+Needs OPENAI_API_KEY or GEMINI_API_KEY and the packages in requirements.txt:
 
     python try_llm.py            # openai
     python try_llm.py gemini

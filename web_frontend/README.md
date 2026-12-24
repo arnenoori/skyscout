@@ -4,13 +4,13 @@ The Next.js page that sends sentences to the drone and shows what it does. The [
 
 ## Where things are
 
-| Folder              | What it does                                                                                                                                  |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/components`    | The page: map, mission panel, command bar, telemetry, options                                                                                 |
-| `src/lib/drone`     | `controller.ts` holds everything the page shows and is the only way to talk to a drone. `rosbridge.ts` connects it to ROS                     |
-| `src/lib/simulator` | The drone that flies in the page when no ROS server answers                                                                                   |
-| `src/lib/map`       | Draws the drone, its trail and its waypoints with MapLibre                                                                                    |
-| `test`              | `npm test`. `parity.test.ts` runs the Python code (Python 3, no ROS) and fails if the simulator's patterns, templates or limits drift from it |
+| Folder              | What it does                                                                                                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/components`    | The page: map, mission panel, command bar, telemetry, options                                                                                                                   |
+| `src/lib/drone`     | `controller.ts` holds everything the page shows and is the only way to talk to a drone. `rosbridge.ts` connects it to ROS. `stop-request.ts` decides which sentences are a stop |
+| `src/lib/simulator` | The drone that flies in the page when no ROS server answers                                                                                                                     |
+| `src/lib/map`       | Draws the drone, its trail and its waypoints with MapLibre                                                                                                                      |
+| `test`              | `npm test`. `parity.test.ts` runs the Python code (Python 3, no ROS) and fails if the simulator's patterns, templates or limits drift from it                                   |
 
 ## When it flies which drone
 

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 
 import json
+import math
 
 import rclpy
 from geometry_msgs.msg import Point
 from rclpy.node import Node
-from std_msgs.msg import Bool, Float32, String
+from std_msgs.msg import Bool, Float32, Float64, String
 from std_srvs.srv import SetBool
 
 from .mock_drone import MockDrone
@@ -33,13 +34,14 @@ class NavigationBridgeNode(Node):
         self.use_mock = self.get_parameter("use_mock").value
 
         # Initialize drone interface
-        if self.use_mock or self.connection_string == "mock":
-            self.drone = MockDrone()
-            self.get_logger().info("Using mock drone for testing")
-        else:
-            # TODO: Implement real MAVLink connection
+        # TODO: Implement real MAVLink connection. Until then it is always the mock.
+        if not self.use_mock:
             self.get_logger().warn("Real MAVLink not implemented yet, using mock")
-            self.drone = MockDrone()
+            self.use_mock = True
+        self.drone = MockDrone()
+        self.last_mode = self.drone.mode
+        # The status to publish once the drone reaches its current target
+        self.arrival_status = None
 
         # Create subscribers
         self.waypoint_subscriber = self.create_subscription(
@@ -66,6 +68,16 @@ class NavigationBridgeNode(Node):
             String, "navigation/simulate", self.simulate_callback, 10
         )
 
+        # Both messages are times. A mission only clears an older stop.
+        self.stopped = False
+        self.stopped_at = -math.inf
+        self.stop_subscriber = self.create_subscription(
+            Float64, "emergency_stop", self.stop_callback, 10
+        )
+        self.start_subscriber = self.create_subscription(
+            Float64, "navigation/start_mission", self.start_callback, 10
+        )
+
         # Create publishers
         self.position_publisher = self.create_publisher(
             Point, "navigation/current_position", 10
@@ -82,9 +94,8 @@ class NavigationBridgeNode(Node):
         # Create timer for telemetry updates
         self.telemetry_timer = self.create_timer(0.1, self.publish_telemetry)  # 10Hz
 
-        # Create timer for drone updates (if using mock)
-        if self.use_mock:
-            self.update_timer = self.create_timer(0.05, self.update_drone)  # 20Hz
+        # Create timer for mock drone updates
+        self.update_timer = self.create_timer(0.05, self.update_drone)  # 20Hz
 
         # Create service for switching connection mode
         self.mode_service = self.create_service(
@@ -93,8 +104,32 @@ class NavigationBridgeNode(Node):
 
         self.get_logger().info("Navigation Bridge initialized")
 
+    def stop_callback(self, msg):
+        """Land now and refuse flight commands until a newer mission starts."""
+        self.get_logger().warn("Emergency stop, landing")
+        self.stopped = True
+        self.stopped_at = msg.data
+        self.drone.land()
+        self.publish_status({"action": "emergency_stop"})
+
+    def start_callback(self, msg):
+        """A new mission. The message is when its sentence was sent."""
+        if msg.data > self.stopped_at:
+            self.stopped = False
+
+    def _refused(self, command):
+        """Refuse a late command from the mission that was stopped."""
+        if self.stopped:
+            self.publish_status(
+                {"action": f"{command}_rejected", "reason": "emergency_stop"}
+            )
+        return self.stopped
+
     def waypoint_callback(self, msg):
         """Handle waypoint navigation commands."""
+        if self._refused("waypoint"):
+            return
+
         self.get_logger().info(f"Received waypoint: x={msg.x}, y={msg.y}, z={msg.z}")
 
         # Convert local coordinates to GPS (simplified)
@@ -103,27 +138,28 @@ class NavigationBridgeNode(Node):
         lon = self.drone.home_position["lon"] + (msg.x / 111111.0)
         alt = msg.z
 
-        success = self.drone.goto(lat, lon, alt)
+        # The planner matches answers to waypoints by position
+        position = {"x": msg.x, "y": msg.y, "z": msg.z}
 
-        if success:
-            self.publish_status(
-                {
-                    "action": "waypoint_accepted",
-                    "position": {"x": msg.x, "y": msg.y, "z": msg.z},
-                }
-            )
+        if self.drone.goto(lat, lon, alt):
+            self.arrival_status = {"action": "waypoint_reached", "position": position}
+            self.publish_status({"action": "waypoint_accepted", "position": position})
         else:
+            if not self.drone.is_armed:
+                reason = "not_armed"
+            elif self.drone.is_coming_down:
+                reason = "coming_down"
+            else:
+                reason = "geofence_violation"
             self.publish_status(
-                {
-                    "action": "waypoint_rejected",
-                    "reason": "geofence_violation"
-                    if self.drone.is_armed
-                    else "not_armed",
-                }
+                {"action": "waypoint_rejected", "position": position, "reason": reason}
             )
 
     def arm_callback(self, msg):
         """Handle arm/disarm commands."""
+        if msg.data and self._refused("arm"):
+            return
+
         if msg.data:
             self.get_logger().info("Arming drone")
             success = self.drone.arm()
@@ -155,11 +191,15 @@ class NavigationBridgeNode(Node):
 
     def takeoff_callback(self, msg):
         """Handle takeoff command."""
+        if self._refused("takeoff"):
+            return
+
         altitude = msg.data
         self.get_logger().info(f"Taking off to {altitude}m")
 
         success = self.drone.takeoff(altitude)
         if success:
+            self.arrival_status = {"action": "takeoff_complete"}
             self.publish_status(
                 {"action": "takeoff_initiated", "target_altitude": altitude}
             )
@@ -198,12 +238,12 @@ class NavigationBridgeNode(Node):
         position_msg.y = (
             telemetry["position"]["lat"] - self.drone.home_position["lat"]
         ) * 111111.0
-        position_msg.z = telemetry["position"]["alt"]
+        position_msg.z = float(telemetry["position"]["alt"])
         self.position_publisher.publish(position_msg)
 
         # Publish battery
         battery_msg = Float32()
-        battery_msg.data = telemetry["battery_percent"]
+        battery_msg.data = float(telemetry["battery_percent"])
         self.battery_publisher.publish(battery_msg)
 
         # Publish armed status
@@ -211,26 +251,20 @@ class NavigationBridgeNode(Node):
         armed_msg.data = telemetry["armed"]
         self.armed_publisher.publish(armed_msg)
 
-        # Log important state changes
-        if hasattr(self, "_last_mode") and self._last_mode != telemetry["mode"]:
-            self.get_logger().info(
-                f"Mode changed: {self._last_mode} → {telemetry['mode']}"
-            )
-            self.publish_status({"action": "mode_change", "mode": telemetry["mode"]})
-        self._last_mode = telemetry["mode"]
-
-        # Check for target reached
-        if (
-            telemetry.get("target_reached", False)
-            and hasattr(self, "_last_target_reached")
-            and not self._last_target_reached
-        ):
-            self.publish_status({"action": "waypoint_reached"})
-        self._last_target_reached = telemetry.get("target_reached", False)
-
     def update_drone(self):
-        """Update mock drone state."""
+        """Update mock drone state and report what changed."""
         self.drone.update()
+
+        if self.drone.mode != self.last_mode:
+            self.last_mode = self.drone.mode
+            self.get_logger().info(f"Mode changed to {self.last_mode.value}")
+            self.publish_status({"action": "mode_change", "mode": self.last_mode.value})
+
+        if self.drone.is_coming_down:
+            self.arrival_status = None
+        elif self.arrival_status and self.drone.target_reached:
+            arrival, self.arrival_status = self.arrival_status, None
+            self.publish_status(arrival)
 
     def publish_status(self, status_data):
         """Publish navigation status update."""
@@ -242,42 +276,20 @@ class NavigationBridgeNode(Node):
         self.get_logger().debug(f"Status: {status_data}")
 
     def set_connection_mode_callback(self, request, response):
-        """Handle connection mode change requests."""
-        new_use_mock = request.data  # True for mock, False for real
+        """Switch between the mock and a real drone. True asks for the mock.
 
-        if new_use_mock != self.use_mock:
-            self.get_logger().info(
-                f"Switching connection mode to {'mock' if new_use_mock else 'real'}"
+        There is no MAVLink connection yet, so asking for the real drone is
+        refused and the mock drone keeps flying as it was.
+        """
+        response.success = bool(request.data)
+        if request.data:
+            response.message = "Using the mock drone"
+        else:
+            response.message = (
+                "No real drone is connected. MAVLink is not built yet, "
+                "so this is still the mock drone."
             )
-
-            # Stop current drone
-            if hasattr(self, "update_timer") and self.update_timer:
-                self.update_timer.cancel()
-                self.update_timer = None
-
-            # Switch to new mode
-            self.use_mock = new_use_mock
-
-            if self.use_mock:
-                self.drone = MockDrone()
-                self.update_timer = self.create_timer(0.05, self.update_drone)
-                self.get_logger().info("Switched to mock drone")
-            else:
-                # TODO: Implement real MAVLink connection
-                self.get_logger().warn(
-                    "Real MAVLink not implemented yet, keeping mock drone"
-                )
-                self.drone = MockDrone()
-                self.use_mock = True
-
-            self.publish_status(
-                {"action": "mode_changed", "mode": "mock" if self.use_mock else "real"}
-            )
-
-        response.success = True
-        response.message = (
-            f"Connection mode set to {'mock' if new_use_mock else 'real'}"
-        )
+            self.get_logger().warn(response.message)
         return response
 
     def simulate_callback(self, msg):
@@ -292,6 +304,10 @@ class NavigationBridgeNode(Node):
             if len(parts) >= 2:
                 scenario = parts[1]
                 value = parts[2] if len(parts) > 2 else None
+
+                if scenario == "OBSTACLE" and value == "AHEAD":
+                    # The drone stops short, so it never arrives
+                    self.arrival_status = None
 
                 if hasattr(self.drone, "simulate_scenario"):
                     self.drone.simulate_scenario(scenario, value)

@@ -1,80 +1,54 @@
 # Architecture
 
-SkyScout is organized as a small ROS2 graph plus a Next.js dashboard.
-
 ```text
-web_frontend
-  -> rosbridge websocket
-  -> command_interface
-  -> llm_agent
-  -> mission_planner
-  -> navigation_bridge
-  -> MockDrone
+dashboard -> rosbridge -> command_interface -> llm_agent -> mission_planner -> navigation_bridge -> mock drone
+    ^                                                                                 |
+    +------------------------------ telemetry and status -----------------------------+
 ```
 
-The perception node publishes detections to `mission_planner`. The navigation bridge publishes telemetry back to the dashboard.
+The nodes talk through topics, and one service switches the drone mode. Both are listed in the [API reference](API_REFERENCE.md).
 
-## Packages
+| Part | Job |
+|---|---|
+| `command_interface` | Sorts what the dashboard sends: emergency stop, simulator command or sentence |
+| `llm_agent` | Asks OpenAI or Gemini for a mission plan and checks every value in it |
+| `mission_planner` | Turns the plan into waypoints and runs the mission |
+| `navigation_bridge` | The only node that knows a drone exists. Today that is always `mock_drone.py` |
+| `perception` | A placeholder for object detection. Not in the launch file, and it crashes on its first image on Jazzy |
+| `skyscout_bringup` | The launch file |
+| `web_frontend` | The Next.js dashboard. When no rosbridge answers it flies its own simulated drone in the browser |
 
-`command_interface`
+## From a sentence to a flight
 
-- Receives `/web_command`
-- Routes `SIMULATE:*` commands to `/navigation/simulate`
-- Routes mission commands to `/natural_language_command`
+1. `llm_agent` sends the sentence to the model with the battery level, position and time of day.
+2. The answer has to fit `MissionPlan` in `llm_client.py`. With no API key, a failed call or a bad answer, the agent uses a small fixed grid search instead.
+3. `mission_planner` arms, takes off and waits for the altitude.
+4. It sends one waypoint at a time and waits for the drone to reach it. Waypoints outside the fence are skipped, and the final message says how many were reached.
+5. It lands, and reports COMPLETED once the drone is down.
 
-`llm_agent`
+A mission ends early, as ABORTED:
 
-- Converts natural-language commands into mission-plan JSON
-- Uses OpenAI or Gemini when configured
-- Publishes `/mission_plan`
+- on an emergency stop
+- when the drone cannot take off, for example below 25% battery
+- when the drone starts landing or flying home by itself
+- after 30 seconds without getting closer to its target
 
-`mission_planner`
+## Limits
 
-- Validates mission structure
-- Expands supported flight patterns into waypoints
-- Publishes navigation commands and mission status
+The mock drone keeps these whatever the plan says:
 
-`navigation_bridge`
+- It will not arm below 25% battery.
+- It flies home and lands when the battery drops below 20%.
+- Altitudes above 120 m are lowered to 120 m.
+- Waypoints more than 500 m from home are refused.
+- Once it is landing or flying home, waypoints are refused.
 
-- Owns the drone interface
-- Uses `MockDrone` by default
-- Publishes position, battery, armed state, and status
+Distances east and west are about 21% shorter than the numbers say. The bridge turns metres into longitude without allowing for the latitude, so the 500 m fence sits near `x` = 630. North and south are right.
 
-`perception`
+## Not built
 
-- Placeholder detection node
-- Currently emits mock detections
-- Intended integration point for YOLO or another detector
-
-`web_frontend`
-
-- Next.js dashboard
-- Sends natural-language commands
-- Displays connection state, telemetry, mission state, command history, mock controls, and map position
-
-## Topic Contracts
-
-Inputs:
-
-- `/web_command`: `std_msgs/String`
-- `/natural_language_command`: `std_msgs/String`
-- `/mission_plan`: `std_msgs/String` containing mission JSON
-- `/navigation/waypoint`: `geometry_msgs/Point`
-- `/navigation/arm`: `std_msgs/Bool`
-- `/navigation/takeoff`: `std_msgs/Float32`
-- `/navigation/land`: `std_msgs/Bool`
-- `/navigation/rtl`: `std_msgs/Bool`
-- `/navigation/simulate`: `std_msgs/String`
-
-Outputs:
-
-- `/mission_status`: `std_msgs/String` containing status JSON
-- `/navigation/current_position`: `geometry_msgs/Point`
-- `/navigation/battery_level`: `std_msgs/Float32`
-- `/navigation/armed`: `std_msgs/Bool`
-- `/navigation/status`: `std_msgs/String` containing status JSON
-- `/detected_objects`: `vision_msgs/Detection2DArray`
-
-## Current Boundary
-
-This repository models the system shape and simulated control flow. Hardware flight support, production perception, authenticated command channels, and full mission safety policy are future work.
+- Any link to a real drone. There is no MAVLink code.
+- Object detection.
+- The weather check. `weather_client.py` can fetch the weather, but nothing calls it, and the model is always told the sky is clear.
+- The eight presets in `mission_templates.py`. The prompt mentions them by name, but their numbers never reach the model.
+- Authentication on rosbridge. Anyone who can reach port 9090 can fly the drone.

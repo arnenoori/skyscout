@@ -10,6 +10,8 @@ declare module 'roslib' {
 
   export class Topic {
     constructor(options: { ros: Ros; name: string; messageType: string });
+    name: string;
+    advertise(): void;
     publish(message: Message): void;
     subscribe(callback: (message: Record<string, unknown>) => void): void;
     unsubscribe(callback: (message: Record<string, unknown>) => void): void;

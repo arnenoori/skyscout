@@ -3,8 +3,8 @@
 import type { FormEvent, RefObject } from 'react';
 import { ArrowUp, Loader2, Square } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { TYPED_STOP } from '@/lib/drone/controller';
 import { useDrone, useDroneController } from '@/lib/drone/drone-context';
+import { isStopRequest } from '@/lib/drone/stop-request';
 
 export function CommandBar({
   inputRef,
@@ -18,7 +18,7 @@ export function CommandBar({
     event.preventDefault();
     const input = inputRef.current;
     const text = input?.value.trim();
-    if (!input || (isWaiting && !TYPED_STOP.test(text ?? ''))) return;
+    if (!input || (isWaiting && !isStopRequest(text ?? ''))) return;
     if (!text) input.focus();
     else if (sendCommand(text)) input.value = '';
   };

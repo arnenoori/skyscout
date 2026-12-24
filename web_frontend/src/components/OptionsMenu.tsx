@@ -2,6 +2,7 @@
 
 import { useId, useState } from 'react';
 import {
+  BatteryFull,
   BatteryLow,
   type LucideIcon,
   Octagon,
@@ -42,6 +43,12 @@ const SCENARIOS: Array<{
     command: 'OBSTACLE:AHEAD',
     result: 'Obstacle ahead. The drone holds, then lands after 30 seconds.',
     Icon: Octagon,
+  },
+  {
+    label: 'Full battery',
+    command: 'BATTERY:100',
+    result: 'Battery set to 100%. The drone can take off again.',
+    Icon: BatteryFull,
   },
 ];
 
@@ -141,7 +148,7 @@ function Scenarios() {
 
   return (
     <section className="mt-3 border-t pt-3">
-      <h2 className="font-medium">Make something go wrong</h2>
+      <h2 className="font-medium">Test the drone</h2>
       <div className="mt-2 grid grid-cols-2 gap-2">
         {SCENARIOS.map(({ label, command, result: outcome, Icon }) => (
           <Button
@@ -151,7 +158,7 @@ function Scenarios() {
               simulate(command);
               setResult(outcome);
             }}
-            className="justify-start px-3"
+            className="justify-start px-3 last:odd:col-span-2"
           >
             <Icon />
             {label}
