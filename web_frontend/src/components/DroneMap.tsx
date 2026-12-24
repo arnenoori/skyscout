@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button';
 import { useDroneController } from '@/lib/drone/drone-context';
 import { cn } from '@/lib/utils';
 import type { LngLat } from '@/lib/map/geo';
-import { MapView, type MapTheme } from '@/lib/map/map-view';
+import type { MapTheme, MapView } from '@/lib/map/map-view';
 
 const SAN_FRANCISCO: LngLat = [-122.4194, 37.7749];
 
@@ -28,41 +28,63 @@ export function DroneMap() {
   const controller = useDroneController();
   const { resolvedTheme } = useTheme();
   const theme: MapTheme = resolvedTheme === 'light' ? 'light' : 'dark';
-  const firstTheme = useRef(theme);
-  const [map, setMap] = useState<MapView | null>(null);
+  const shownTheme = useRef(theme);
+  const [map, setMap] = useState<MapView | 'failed' | null>(null);
+  const view = map === 'failed' ? null : map;
 
   useEffect(() => {
-    const view = new MapView(container.current!, {
-      theme: firstTheme.current,
-      home: SAN_FRANCISCO,
-      state: controller.getState(),
-    });
-    // The map draws itself outside React, so React has to be handed the result.
-    setMap(view);
-    const unsubscribe = controller.subscribe(() =>
-      view.show(controller.getState())
-    );
     let isGone = false;
-    navigator.geolocation?.getCurrentPosition(({ coords }) => {
-      if (!isGone) view.setHome([coords.longitude, coords.latitude]);
-    });
+    let cleanUp = () => {};
+
+    // MapLibre is most of the JavaScript here, so it loads after first paint.
+    const showMap = ({ MapView }: typeof import('@/lib/map/map-view')) => {
+      if (isGone) return;
+      const view = new MapView(container.current!, {
+        theme: shownTheme.current,
+        home: SAN_FRANCISCO,
+        state: controller.getState(),
+      });
+      const unsubscribe = controller.subscribe(() =>
+        view.show(controller.getState())
+      );
+      cleanUp = () => {
+        unsubscribe();
+        view.destroy();
+      };
+      setMap(view);
+      navigator.geolocation?.getCurrentPosition(({ coords }) => {
+        if (!isGone) view.setHome([coords.longitude, coords.latitude]);
+      });
+    };
+    import('@/lib/map/map-view').then(showMap).catch(() => setMap('failed'));
+
     return () => {
       isGone = true;
-      unsubscribe();
-      view.destroy();
+      cleanUp();
     };
   }, [controller]);
 
   useEffect(() => {
-    if (theme === firstTheme.current) return;
-    firstTheme.current = theme;
-    map?.setTheme(theme);
-  }, [map, theme]);
+    if (theme === shownTheme.current) return;
+    shownTheme.current = theme;
+    view?.setTheme(theme);
+  }, [view, theme]);
 
   return (
     <>
       <div ref={container} className="size-full" />
-      <MapControls map={map} />
+      {map === 'failed' && (
+        <div
+          role="alert"
+          className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-sm"
+        >
+          <p>The map did not load.</p>
+          <Button variant="primary" onClick={() => location.reload()}>
+            Reload the page
+          </Button>
+        </div>
+      )}
+      <MapControls map={view} />
     </>
   );
 }

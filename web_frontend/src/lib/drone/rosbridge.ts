@@ -1,18 +1,33 @@
-import ROSLIB from 'roslib';
 import type { DroneLink, LinkEvents } from './types.ts';
 
 const ROSBRIDGE_URL = 'ws://localhost:9090';
 const SERVICE_TIMEOUT_MS = 5000;
 
-export function openRosbridge({ onOpen, onClose }: LinkEvents) {
-  let ros: ROSLIB.Ros;
+/** Most visitors have no ROS server, so look for one before loading roslib. */
+export function openRosbridge(events: LinkEvents) {
+  let probe: WebSocket;
   try {
-    ros = new ROSLIB.Ros({ url: ROSBRIDGE_URL });
+    probe = new WebSocket(ROSBRIDGE_URL);
   } catch {
     // Some browsers refuse a plain websocket from a secure page.
-    onClose();
+    events.onClose();
     return;
   }
+  probe.onerror = () => events.onClose();
+  probe.onopen = () => {
+    probe.close();
+    import('roslib').then(
+      ({ default: ROSLIB }) => openLink(ROSLIB, events),
+      events.onClose
+    );
+  };
+}
+
+function openLink(
+  ROSLIB: typeof import('roslib'),
+  { onOpen, onClose }: LinkEvents
+) {
+  const ros = new ROSLIB.Ros({ url: ROSBRIDGE_URL });
 
   const link: DroneLink = {
     publish(topic, data) {
