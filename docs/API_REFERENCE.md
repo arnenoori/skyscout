@@ -30,6 +30,7 @@ Positions are metres from home: `x` east, `y` north, `z` up. `x` is [not quite t
 ## What `/web_command` accepts
 
 - `EMERGENCY STOP`, in any case, goes to `/emergency_stop` and never to the language model.
+  The dashboard sends it for the Stop button and for any sentence that only asks for a stop, such as "Land now" (`web_frontend/src/lib/drone/stop-request.ts`). Other programs must send the exact words.
 - `SIMULATE:BATTERY:<percent>`, `SIMULATE:GPS:LOST` and `SIMULATE:OBSTACLE:AHEAD` change the mock drone. `SIMULATE:WIND:STRONG` is accepted but does nothing yet.
 - Anything else is a sentence for the language model.
 
