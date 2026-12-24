@@ -33,10 +33,11 @@ class LLMAgentNode(Node):
         # Get parameters
         provider = self.get_parameter("llm_provider").get_parameter_value().string_value
         api_key = self.get_parameter("api_key").get_parameter_value().string_value
+        model = self.get_parameter("model").get_parameter_value().string_value
 
         # Initialize LLM client
         try:
-            self.llm_client = create_llm_client(provider, api_key)
+            self.llm_client = create_llm_client(provider, api_key, model)
             self.get_logger().info(f"Initialized {provider} LLM client")
         except ValueError as e:
             self.get_logger().error(f"Failed to initialize LLM client: {e}")

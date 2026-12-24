@@ -47,6 +47,8 @@ source ros_ws/install/setup.bash && ros2 launch rosbridge_server rosbridge_webso
 cd web_frontend && npm run dev
 ```
 
+Providers switch old models off. Then add `model:=<name>` to the first command.
+
 [EXAMPLES.md](EXAMPLES.md) has sentences to try.
 
 ## Checks

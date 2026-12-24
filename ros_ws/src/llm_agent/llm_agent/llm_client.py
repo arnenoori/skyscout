@@ -191,16 +191,23 @@ If the command closely matches a template scenario, use that template's paramete
         return "\n".join(descriptions)
 
 
+# Models get switched off. Check https://developers.openai.com/api/docs/deprecations
+OPENAI_MODEL = "gpt-6-luna"
+GEMINI_MODEL = "gemini-flash-latest"  # Google points this at its current model
+# The model may think before it answers, and that counts too
+MAX_TOKENS = 8000
+
+
 class OpenAIClient(LLMClient):
     """OpenAI GPT client implementation."""
 
-    def __init__(self, api_key: str | None = None, model: str = "gpt-4-turbo-preview"):
+    def __init__(self, api_key: str | None = None, model: str | None = None):
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
         if not self.api_key:
             raise ValueError("OpenAI API key not provided")
 
         self.client = openai.OpenAI(api_key=self.api_key)
-        self.model = model
+        self.model = model or OPENAI_MODEL
         self.logger = logging.getLogger("OpenAIClient")
         self.weather_client = WeatherClient()
 
@@ -221,8 +228,7 @@ class OpenAIClient(LLMClient):
                     {"role": "user", "content": prompt},
                 ],
                 response_format={"type": "json_object"},
-                temperature=0.3,
-                max_tokens=1000,
+                max_completion_tokens=MAX_TOKENS,
             )
 
             json_str = response.choices[0].message.content
@@ -239,13 +245,13 @@ class OpenAIClient(LLMClient):
 class GeminiClient(LLMClient):
     """Google Gemini client implementation."""
 
-    def __init__(self, api_key: str | None = None, model: str = "gemini-pro"):
+    def __init__(self, api_key: str | None = None, model: str | None = None):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
         if not self.api_key:
             raise ValueError("Gemini API key not provided")
 
         genai.configure(api_key=self.api_key)
-        self.model = genai.GenerativeModel(model)
+        self.model = genai.GenerativeModel(model or GEMINI_MODEL)
         self.logger = logging.getLogger("GeminiClient")
         self.weather_client = WeatherClient()
         self.templates = MissionTemplates()
@@ -261,7 +267,7 @@ class GeminiClient(LLMClient):
                 prompt,
                 generation_config=genai.types.GenerationConfig(
                     temperature=0.3,
-                    max_output_tokens=1000,
+                    max_output_tokens=MAX_TOKENS,
                 ),
             )
 
@@ -287,12 +293,12 @@ class GeminiClient(LLMClient):
 
 
 def create_llm_client(
-    provider: str = "openai", api_key: str | None = None
+    provider: str = "openai", api_key: str | None = None, model: str | None = None
 ) -> LLMClient:
     """Factory function to create the appropriate LLM client."""
     if provider.lower() == "openai":
-        return OpenAIClient(api_key)
+        return OpenAIClient(api_key, model)
     elif provider.lower() == "gemini":
-        return GeminiClient(api_key)
+        return GeminiClient(api_key, model)
     else:
         raise ValueError(f"Unknown LLM provider: {provider}")

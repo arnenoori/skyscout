@@ -43,7 +43,7 @@ class FlightTest(unittest.TestCase):
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
 
-    def start(self, provider="openai", **keys):
+    def start(self, provider="openai", model="", **keys):
         self.graph = ros_stubs.new_graph()
         environment = {
             name: value
@@ -52,7 +52,11 @@ class FlightTest(unittest.TestCase):
         }
         with (
             mock.patch.dict(os.environ, {**environment, **keys}, clear=True),
-            mock.patch.object(ros_stubs.Node, "parameters", {"llm_provider": provider}),
+            mock.patch.object(
+                ros_stubs.Node,
+                "parameters",
+                {"llm_provider": provider, "model": model},
+            ),
         ):
             CommandInterfaceNode()
             LLMAgentNode()

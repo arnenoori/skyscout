@@ -35,6 +35,12 @@ class CommandToMissionTest(FlightTest):
 
         self.assertEqual(self.say("Inspect the roof")[0]["flight_pattern"], "circle")
 
+    def test_the_model_can_be_chosen(self):
+        self.start(model="my-model", OPENAI_API_KEY="placeholder")
+        self.say("Count cars")
+
+        self.assertEqual(ros_stubs.FakeOpenAI.models, ["my-model"])
+
     def test_no_key_falls_back_to_a_grid_search(self):
         self.start()
 
@@ -149,6 +155,9 @@ class LaunchFileTest(unittest.TestCase):
                 LaunchConfiguration=lambda name: object()
             ),
             "launch_ros": types.SimpleNamespace(),
+            "launch_ros.parameter_descriptions": types.SimpleNamespace(
+                ParameterValue=lambda value, value_type: ""
+            ),
             "launch_ros.actions": types.SimpleNamespace(
                 Node=lambda **options: nodes.append(options)
             ),

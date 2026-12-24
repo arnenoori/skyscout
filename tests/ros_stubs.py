@@ -174,6 +174,7 @@ class FakeOpenAI:
 
     reply = "{}"
     keys = []
+    models = []
 
     def __init__(self, api_key):
         FakeOpenAI.keys.append(api_key)
@@ -182,6 +183,7 @@ class FakeOpenAI:
         )
 
     def _create(self, **request):
+        FakeOpenAI.models.append(request["model"])
         if isinstance(FakeOpenAI.reply, Exception):
             raise FakeOpenAI.reply
         message = types.SimpleNamespace(content=FakeOpenAI.reply)
@@ -227,6 +229,7 @@ def new_graph():
     """Start a test with an empty graph and the fake clock at zero."""
     GRAPH.__init__()
     FakeOpenAI.keys = []
+    FakeOpenAI.models = []
     FakeOpenAI.reply = "{}"
     mock_drone = importlib.import_module("navigation_bridge.mock_drone")
     mock_drone.time = types.SimpleNamespace(time=lambda: GRAPH.now)
