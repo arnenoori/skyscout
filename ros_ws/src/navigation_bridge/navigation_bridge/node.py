@@ -34,13 +34,11 @@ class NavigationBridgeNode(Node):
         self.use_mock = self.get_parameter("use_mock").value
 
         # Initialize drone interface
-        if self.use_mock or self.connection_string == "mock":
-            self.drone = MockDrone()
-            self.get_logger().info("Using mock drone for testing")
-        else:
-            # TODO: Implement real MAVLink connection
+        # TODO: Implement real MAVLink connection. Until then it is always the mock.
+        if not self.use_mock:
             self.get_logger().warn("Real MAVLink not implemented yet, using mock")
-            self.drone = MockDrone()
+            self.use_mock = True
+        self.drone = MockDrone()
 
         # Create subscribers
         self.waypoint_subscriber = self.create_subscription(
@@ -93,9 +91,8 @@ class NavigationBridgeNode(Node):
         # Create timer for telemetry updates
         self.telemetry_timer = self.create_timer(0.1, self.publish_telemetry)  # 10Hz
 
-        # Create timer for drone updates (if using mock)
-        if self.use_mock:
-            self.update_timer = self.create_timer(0.05, self.update_drone)  # 20Hz
+        # Create timer for mock drone updates
+        self.update_timer = self.create_timer(0.05, self.update_drone)  # 20Hz
 
         # Create service for switching connection mode
         self.mode_service = self.create_service(
@@ -283,42 +280,20 @@ class NavigationBridgeNode(Node):
         self.get_logger().debug(f"Status: {status_data}")
 
     def set_connection_mode_callback(self, request, response):
-        """Handle connection mode change requests."""
-        new_use_mock = request.data  # True for mock, False for real
+        """Switch between the mock and a real drone. True asks for the mock.
 
-        if new_use_mock != self.use_mock:
-            self.get_logger().info(
-                f"Switching connection mode to {'mock' if new_use_mock else 'real'}"
+        There is no MAVLink connection yet, so asking for the real drone is
+        refused and the mock drone keeps flying as it was.
+        """
+        response.success = bool(request.data)
+        if request.data:
+            response.message = "Using the mock drone"
+        else:
+            response.message = (
+                "No real drone is connected. MAVLink is not built yet, "
+                "so this is still the mock drone."
             )
-
-            # Stop current drone
-            if hasattr(self, "update_timer") and self.update_timer:
-                self.update_timer.cancel()
-                self.update_timer = None
-
-            # Switch to new mode
-            self.use_mock = new_use_mock
-
-            if self.use_mock:
-                self.drone = MockDrone()
-                self.update_timer = self.create_timer(0.05, self.update_drone)
-                self.get_logger().info("Switched to mock drone")
-            else:
-                # TODO: Implement real MAVLink connection
-                self.get_logger().warn(
-                    "Real MAVLink not implemented yet, keeping mock drone"
-                )
-                self.drone = MockDrone()
-                self.use_mock = True
-
-            self.publish_status(
-                {"action": "mode_changed", "mode": "mock" if self.use_mock else "real"}
-            )
-
-        response.success = True
-        response.message = (
-            f"Connection mode set to {'mock' if new_use_mock else 'real'}"
-        )
+            self.get_logger().warn(response.message)
         return response
 
     def simulate_callback(self, msg):
