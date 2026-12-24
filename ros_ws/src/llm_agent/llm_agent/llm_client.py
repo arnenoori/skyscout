@@ -5,6 +5,7 @@ LLM client implementations for OpenAI and Google Gemini.
 
 import json
 import logging
+import math
 import os
 from abc import ABC, abstractmethod
 from typing import Any, Literal
@@ -64,9 +65,34 @@ class MissionPlan(BaseModel):
         """Ensure coverage area has required fields."""
         if "center" not in v.coverage_area:
             v.coverage_area["center"] = {"lat": 0.0, "lon": 0.0}
-        if "radius" not in v.coverage_area:
-            v.coverage_area["radius"] = 100
+        radius = float(v.coverage_area.get("radius", 100))
+        if not 1 <= radius <= 500:
+            raise ValueError(f"Coverage radius must be 1-500 m, got {radius}")
+        v.coverage_area["radius"] = radius
+        v.coverage_area["vertices"] = [
+            {"x": float(vertex["x"]), "y": float(vertex["y"])}
+            for vertex in v.coverage_area.get("vertices") or []
+        ]
+        for vertex in v.coverage_area["vertices"]:
+            if not all(math.isfinite(value) for value in vertex.values()):
+                raise ValueError(f"Polygon corner is not a place: {vertex}")
         return v
+
+
+def default_mission(command: str) -> MissionPlan:
+    """The plan used when no model is set up or its answer fails the checks."""
+    return MissionPlan(
+        mission_type="search",
+        target_description=command[:100],
+        flight_pattern="grid",
+        parameters=MissionParameters(
+            altitude=20, speed=3, coverage_area={"radius": 50}
+        ),
+        safety=SafetyParameters(
+            geofence={"max_altitude": 50, "max_distance": 100},
+            rtl_battery_threshold=30,
+        ),
+    )
 
 
 class LLMClient(ABC):
@@ -77,53 +103,6 @@ class LLMClient(ABC):
         self, command: str, context: dict[str, Any]
     ) -> MissionPlan:
         """Generate a mission plan from natural language command."""
-        pass
-
-
-class OpenAIClient(LLMClient):
-    """OpenAI GPT client implementation."""
-
-    def __init__(self, api_key: str | None = None, model: str = "gpt-4-turbo-preview"):
-        self.api_key = api_key or os.getenv("OPENAI_API_KEY")
-        if not self.api_key:
-            raise ValueError("OpenAI API key not provided")
-
-        self.client = openai.OpenAI(api_key=self.api_key)
-        self.model = model
-        self.logger = logging.getLogger("OpenAIClient")
-        self.weather_client = WeatherClient()
-
-    def generate_mission_plan(
-        self, command: str, context: dict[str, Any]
-    ) -> MissionPlan:
-        """Generate mission plan using OpenAI GPT."""
-        prompt = self._create_prompt(command, context)
-
-        try:
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "You are a drone mission planner. Convert natural language commands into structured JSON mission plans.",
-                    },
-                    {"role": "user", "content": prompt},
-                ],
-                response_format={"type": "json_object"},
-                temperature=0.3,
-                max_tokens=1000,
-            )
-
-            json_str = response.choices[0].message.content
-            mission_dict = json.loads(json_str)
-
-            # Validate and parse using Pydantic
-            return MissionPlan(**mission_dict)
-
-        except Exception as e:
-            self.logger.error(f"Error generating mission plan: {e}")
-            # Return a safe default mission
-            return self._default_mission(command)
 
     def _create_prompt(self, command: str, context: dict[str, Any]) -> str:
         """Create the prompt for the LLM."""
@@ -197,20 +176,6 @@ Available Templates (use if command matches):
 If the command closely matches a template scenario, use that template's parameters as a starting point.
 """
 
-    def _default_mission(self, command: str) -> MissionPlan:
-        """Create a safe default mission if generation fails."""
-        return MissionPlan(
-            mission_type="search",
-            target_description=command[:100],  # Truncate long commands
-            flight_pattern="grid",
-            parameters=MissionParameters(
-                altitude=30,
-                speed=5,
-                coverage_area={"center": {"lat": 0.0, "lon": 0.0}, "radius": 100},
-            ),
-            safety=SafetyParameters(),
-        )
-
     def _get_template_descriptions(self) -> str:
         """Get descriptions of available templates for the prompt."""
         descriptions = [
@@ -226,16 +191,67 @@ If the command closely matches a template scenario, use that template's paramete
         return "\n".join(descriptions)
 
 
+# Models get switched off. Check https://developers.openai.com/api/docs/deprecations
+OPENAI_MODEL = "gpt-6-luna"
+GEMINI_MODEL = "gemini-flash-latest"  # Google points this at its current model
+# The model may think before it answers, and that counts too
+MAX_TOKENS = 8000
+
+
+class OpenAIClient(LLMClient):
+    """OpenAI GPT client implementation."""
+
+    def __init__(self, api_key: str | None = None, model: str | None = None):
+        self.api_key = api_key or os.getenv("OPENAI_API_KEY")
+        if not self.api_key:
+            raise ValueError("OpenAI API key not provided")
+
+        self.client = openai.OpenAI(api_key=self.api_key)
+        self.model = model or OPENAI_MODEL
+        self.logger = logging.getLogger("OpenAIClient")
+        self.weather_client = WeatherClient()
+
+    def generate_mission_plan(
+        self, command: str, context: dict[str, Any]
+    ) -> MissionPlan:
+        """Generate mission plan using OpenAI GPT."""
+        prompt = self._create_prompt(command, context)
+
+        try:
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": "You are a drone mission planner. Convert natural language commands into structured JSON mission plans.",
+                    },
+                    {"role": "user", "content": prompt},
+                ],
+                response_format={"type": "json_object"},
+                max_completion_tokens=MAX_TOKENS,
+            )
+
+            json_str = response.choices[0].message.content
+            mission_dict = json.loads(json_str)
+
+            # Validate and parse using Pydantic
+            return MissionPlan(**mission_dict)
+
+        except Exception as e:
+            self.logger.error(f"Error generating mission plan: {e}")
+            return default_mission(command)
+
+
 class GeminiClient(LLMClient):
     """Google Gemini client implementation."""
 
-    def __init__(self, api_key: str | None = None, model: str = "gemini-pro"):
+    def __init__(self, api_key: str | None = None, model: str | None = None):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
         if not self.api_key:
             raise ValueError("Gemini API key not provided")
 
         genai.configure(api_key=self.api_key)
-        self.model = genai.GenerativeModel(model)
+        self.model = genai.GenerativeModel(model or GEMINI_MODEL)
         self.logger = logging.getLogger("GeminiClient")
         self.weather_client = WeatherClient()
         self.templates = MissionTemplates()
@@ -251,7 +267,7 @@ class GeminiClient(LLMClient):
                 prompt,
                 generation_config=genai.types.GenerationConfig(
                     temperature=0.3,
-                    max_output_tokens=1000,
+                    max_output_tokens=MAX_TOKENS,
                 ),
             )
 
@@ -267,36 +283,22 @@ class GeminiClient(LLMClient):
 
         except Exception as e:
             self.logger.error(f"Error generating mission plan: {e}")
-            return self._default_mission(command)
+            return default_mission(command)
 
     def _create_prompt(self, command: str, context: dict[str, Any]) -> str:
         """Create the prompt for Gemini."""
         # Use the same enhanced prompt as OpenAI but ensure JSON-only response
-        prompt = OpenAIClient._create_prompt(self, command, context)
+        prompt = super()._create_prompt(command, context)
         return prompt + "\n\nReturn ONLY the JSON, no other text."
-
-    def _default_mission(self, command: str) -> MissionPlan:
-        """Create a safe default mission if generation fails."""
-        return MissionPlan(
-            mission_type="search",
-            target_description=command[:100],
-            flight_pattern="grid",
-            parameters=MissionParameters(
-                altitude=30,
-                speed=5,
-                coverage_area={"center": {"lat": 0.0, "lon": 0.0}, "radius": 100},
-            ),
-            safety=SafetyParameters(),
-        )
 
 
 def create_llm_client(
-    provider: str = "openai", api_key: str | None = None
+    provider: str = "openai", api_key: str | None = None, model: str | None = None
 ) -> LLMClient:
     """Factory function to create the appropriate LLM client."""
     if provider.lower() == "openai":
-        return OpenAIClient(api_key)
+        return OpenAIClient(api_key, model)
     elif provider.lower() == "gemini":
-        return GeminiClient(api_key)
+        return GeminiClient(api_key, model)
     else:
         raise ValueError(f"Unknown LLM provider: {provider}")

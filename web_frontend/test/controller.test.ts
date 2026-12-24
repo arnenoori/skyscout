@@ -186,17 +186,29 @@ test('stop goes out while a command is still waiting', () => {
 
 test('a plan from before the stop does not come back to life', () => {
   const drone = connectDrone();
+  const plan = (command: string, sent_at: number) =>
+    drone.reportJson('/mission_plan', { command, sent_at });
   controller.sendCommand('Count cars');
   controller.emergencyStop();
-  drone.reportJson('/mission_plan', { command: 'Count cars' });
+  drone.report('/emergency_stop', { data: 2 });
+  plan('Count cars', 1);
   assert.equal(controller.getState().plan, null);
 
-  controller.sendCommand('Inspect the roof');
-  drone.reportJson('/mission_plan', { command: 'Count cars' });
+  controller.sendCommand('Count cars');
+  plan('Count cars', 1);
   assert.equal(controller.getState().plan, null);
-  assert.equal(controller.getState().pendingCommand, 'Inspect the roof');
-  drone.reportJson('/mission_plan', { command: 'Inspect the roof' });
+  assert.equal(controller.getState().pendingCommand, 'Count cars');
+  plan('Count cars', 3);
+  assert.equal(controller.getState().plan?.sent_at, 3);
   assert.equal(controller.getState().pendingCommand, null);
+});
+
+test("after a stop, another client's new mission is shown", () => {
+  const drone = connectDrone();
+  controller.emergencyStop();
+  drone.report('/emergency_stop', { data: 2 });
+  drone.reportJson('/mission_plan', { command: 'Inspect', sent_at: 3 });
+  assert.equal(controller.getState().plan?.sent_at, 3);
 });
 
 test('a typed stop is the stop, not a mission', () => {
@@ -354,4 +366,99 @@ test('survives a message that is not JSON', () => {
   drone.report('/mission_plan', { data: 'not json' });
   assert.equal(controller.getState().plan, null);
   log.mock.restore();
+});
+
+test('any plain way to ask for a stop lands the drone, a mission still flies', () => {
+  const drone = connectDrone();
+  const stops = [
+    'stop',
+    'Stop the drone',
+    'Please stop',
+    'Land now',
+    'Emergency landing',
+    'Emergency! Stop!',
+    'Abort the mission',
+    'Cancel',
+    'Return home',
+    'Come back',
+    'Do not take off',
+    'Don\u2019t take off',
+    'Stay on the ground',
+    'Come back home',
+    'Go back to base',
+    'Bring the drone back',
+    'Stop searching',
+    'Stop the patrol',
+    'Abort the inspection now',
+    'Stop counting the cars',
+    'Stop searching for the dog',
+    'Cancel my mission',
+    'Stop the  current patrol',
+    'Stop the roof inspection',
+    'Stop looking for the dog',
+    'No, stop!',
+    'Can you land?',
+    'We need to land',
+    'Return',
+    "Don't fly",
+    'Cancel the search',
+    'Stop the current mission',
+    'Land safely',
+  ];
+  stops.forEach((sentence) => controller.sendCommand(sentence));
+  assert.deepEqual(
+    drone.sent,
+    stops.map(() => 'EMERGENCY STOP')
+  );
+
+  drone.sent = [];
+  const missions = [
+    'Search the landing area',
+    'Find the bus stop',
+    'Stop the patrol and count cars',
+    'Stop the survey, then inspect the roof',
+    'Stop the search. Count cars',
+    'Return to the parking lot',
+    'Return to the mission',
+    'No need to land',
+    'Count cars and land',
+    "Don't stop searching",
+    'Land survey of the farm',
+    'Emergency response to GPS coordinates 37.7749, -122.4194',
+    'Look for a missing person, then return home',
+    'Search the mission',
+    'Search here and return home',
+    'Search and land',
+    'Search this land',
+    'Go back and search',
+    'Stop and search here',
+  ];
+  missions.forEach((sentence) => controller.sendCommand(sentence));
+  assert.deepEqual(drone.sent, missions);
+});
+
+test('the last stop is remembered after a reconnect to the same drone', () => {
+  connectDrone().report('/emergency_stop', { data: 2 });
+  attempts.at(-1)!.onClose();
+  mock.timers.tick(1000);
+  const drone = connectDrone();
+  drone.reportJson('/mission_plan', { command: 'Count cars', sent_at: 1 });
+  assert.equal(controller.getState().plan, null);
+});
+
+test('a stop the drone never confirmed does not hide the next mission', () => {
+  const drone = connectDrone();
+  controller.emergencyStop();
+  controller.sendCommand('Count cars');
+  drone.reportJson('/mission_plan', { command: 'Count cars', sent_at: 9 });
+  assert.equal(controller.getState().plan?.sent_at, 9);
+});
+
+test("another client's stop ends the wait for a plan", () => {
+  const drone = connectDrone();
+  controller.sendCommand('Count cars');
+  drone.report('/emergency_stop', { data: 2 });
+  assert.equal(controller.getState().pendingCommand, null);
+  mock.timers.tick(30_000);
+  assert.equal(controller.getState().commandError, null);
 });

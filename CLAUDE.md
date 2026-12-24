@@ -1,112 +1,31 @@
-# CLAUDE.md
+# SkyScout
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Type a sentence, get a drone mission. ROS 2 nodes in Python, plus a Next.js dashboard. The only drone is a simulated one.
 
-## Project Overview
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the parts, how a mission runs, the safety limits, what is not built
+- [docs/API_REFERENCE.md](docs/API_REFERENCE.md): topics, the service and the mission plan format
+- [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md): setup, running it and every check
 
-SkyScout is a natural language-controlled drone system that allows non-experts to command drones using plain English. The system processes natural language commands through LLMs to generate structured outputs that control the drone autonomously.
+## Before you push
 
-**Current Phase**: Starting with cloud LLM APIs (OpenAI/Gemini) for rapid prototyping, with future migration to on-device models.
-
-## System Architecture
-
-```
-Web UI (Next.js) ─► rosbridge_ws ─► command_interface (ROS2) ─► llm_agent
-                                           ▲                           │
-                                           │                           ▼
-                       navigation_bridge ◄─ mission_planner ◄──── perception (YOLO)
-                                                 │
-                                                 ▼
-                                            PX4 / MAVLink
-```
-
-## Key Components
-
-- **command_interface**: ROS2 service that receives natural language commands
-- **llm_agent**: Interfaces with cloud LLMs (OpenAI/Gemini) to convert NL to structured JSON mission plans
-- **perception**: Real-time object detection for target identification
-- **mission_planner**: Executes structured mission plans as drone behaviors
-- **navigation_bridge**: MAVLink/PX4 interface for drone control
-- **web_frontend**: Next.js interface for sending commands and viewing results
-
-## Development Commands
-
-### ROS2 Workspace
 ```bash
-# Build ROS packages
-cd ros_ws
-colcon build
-
-# Source ROS environment
-source /opt/ros/iron/setup.bash
-source install/setup.bash
-
-# Create new ROS package
-ros2 pkg create <package_name> --build-type ament_python --dependencies rclpy <other_deps>
-
-# Run individual nodes
-ros2 run <package_name> <node_name>
+cd web_frontend && npm run verify                    # dashboard
+ruff check . && ruff format --check .                # Python, from the root
+python -m unittest discover -s tests                 # Python tests, no ROS needed
 ```
 
-### Frontend
-```bash
-cd web_frontend
-npm install          # Install dependencies
-npm run dev         # Development server
-npm run build       # Production build
-npm run lint        # Lint TypeScript/React code
-```
+## Rules
 
-### Testing
-```bash
-# ROS2 tests
-cd ros_ws
-colcon test
+- The emergency stop never goes through the language model.
+- Everything after `MissionPlan` in `llm_client.py` is plain code. Check a value there, before it reaches the planner.
+- ROS float fields refuse whole numbers. Wrap them in `float()`.
+- Do not set attributes on a node that rclpy already uses, such as `context`, `publishers` or `timers`.
+- A flight bug gets a test in `tests/` that fails without the fix. The tests run the real nodes on `tests/ros_stubs.py`.
+- Never let the dashboard or the docs claim a real drone is connected.
+- Commit when the user asks for it, after each milestone or larger feature. Messages are descriptive and follow Conventional Commits (`fix:`, `docs:`, `ci:`).
 
-# Frontend tests
-cd web_frontend
-npm run verify
-```
+## Where this is going
 
-## API Configuration
-
-Set environment variables for LLM APIs:
-```bash
-export OPENAI_API_KEY="your-key-here"
-export GEMINI_API_KEY="your-key-here"
-```
-
-## Structured Output Schema
-
-The LLM must produce JSON mission plans following this structure:
-```json
-{
-  "mission_type": "search|inspect|count|map",
-  "target_description": "string describing what to look for",
-  "flight_pattern": "grid|spiral|perimeter|waypoints",
-  "parameters": {
-    "altitude": 10-120,
-    "speed": 1-10,
-    "coverage_area": {...}
-  },
-  "safety": {
-    "geofence": {...},
-    "rtl_battery_threshold": 20
-  }
-}
-```
-
-## Development Priorities
-
-1. Cloud API integration for natural language → structured JSON
-2. JSON schema validation to ensure safe mission plans
-3. SITL testing with Gazebo before real flights
-4. Structured output reliability (handling LLM hallucinations)
-5. Migration path from cloud to on-device models
-
-## Git Workflow
-
-After completing each milestone or significant feature:
-- User will request to commit changes
-- Use descriptive commit messages
-- Follow conventional commits format when appropriate
+1. Reliable plans from the language model: check every value, handle made-up ones
+2. Simulator tests with Gazebo before any real flight
+3. A path from cloud models to models on the drone

@@ -18,6 +18,8 @@ export interface MissionPlan {
     speed: number;
     coverage_area?: { radius?: number };
   };
+  /** When the sentence was sent, on the drone's clock. */
+  sent_at?: number;
   /** Set by the simulator in the browser: the template it matched, if any. */
   matched_template?: string | null;
 }

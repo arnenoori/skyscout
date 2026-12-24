@@ -1,6 +1,10 @@
+from pathlib import Path
+
 from setuptools import find_packages, setup
 
 package_name = "llm_agent"
+# colcon build --symlink-install runs a link to this file from another folder
+requirements = Path(__file__).resolve().with_name("requirements.txt")
 
 setup(
     name=package_name,
@@ -10,14 +14,7 @@ setup(
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
     ],
-    install_requires=[
-        "setuptools",
-        "openai>=1.0.0",
-        "google-generativeai>=0.3.0",
-        "pydantic>=2.0.0",
-        "python-dotenv>=1.0.0",
-        "requests>=2.31.0",
-    ],
+    install_requires=requirements.read_text().split(),
     zip_safe=True,
     maintainer="Arne Noori",
     maintainer_email="arne@arne.noori",
