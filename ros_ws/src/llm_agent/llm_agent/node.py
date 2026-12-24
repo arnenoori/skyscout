@@ -10,7 +10,7 @@ from geometry_msgs.msg import Point
 from rclpy.node import Node
 from std_msgs.msg import Float32, String
 
-from .llm_client import create_llm_client
+from .llm_client import create_llm_client, default_mission
 
 
 class LLMAgentNode(Node):
@@ -59,10 +59,10 @@ class LLMAgentNode(Node):
         )
 
         # Context for mission planning
-        self.context = {
+        self.flight_context = {
             "battery_percent": 100,
             "position": {"lat": 0.0, "lon": 0.0, "alt": 0.0},
-            "weather": "Clear",  # Could integrate weather API
+            "weather": {"conditions": "Clear"},  # Could integrate weather API
             "time": "Day",
         }
 
@@ -74,18 +74,18 @@ class LLMAgentNode(Node):
 
         if not self.llm_client:
             self.get_logger().error("LLM client not initialized, using default mission")
-            mission_plan = self._create_default_mission(msg.data)
+            mission_plan = default_mission(msg.data)
         else:
             try:
                 # Update context with current time
                 current_hour = datetime.now().hour
-                self.context["time"] = (
+                self.flight_context["time"] = (
                     "Night" if current_hour < 6 or current_hour > 20 else "Day"
                 )
 
                 # Generate mission plan using LLM
                 mission_plan = self.llm_client.generate_mission_plan(
-                    msg.data, self.context
+                    msg.data, self.flight_context
                 )
                 self.get_logger().info(
                     f"Generated mission: {mission_plan.mission_type} - {mission_plan.target_description}"
@@ -93,14 +93,10 @@ class LLMAgentNode(Node):
 
             except Exception as e:
                 self.get_logger().error(f"Error generating mission plan: {e}")
-                mission_plan = self._create_default_mission(msg.data)
+                mission_plan = default_mission(msg.data)
 
         # Convert to dict and publish
-        mission_dict = (
-            mission_plan.model_dump()
-            if hasattr(mission_plan, "model_dump")
-            else mission_plan.dict()
-        )
+        mission_dict = mission_plan.model_dump()
         mission_msg = String()
         mission_msg.data = json.dumps(mission_dict, indent=2)
         self.mission_publisher.publish(mission_msg)
@@ -112,33 +108,14 @@ class LLMAgentNode(Node):
 
     def battery_callback(self, msg):
         """Update battery level in context."""
-        self.context["battery_percent"] = int(msg.data)
+        self.flight_context["battery_percent"] = int(msg.data)
 
     def position_callback(self, msg):
         """Update current position in context."""
-        self.context["position"] = {
+        self.flight_context["position"] = {
             "lat": msg.x,  # In a real system, this would be proper GPS coords
             "lon": msg.y,
             "alt": msg.z,
-        }
-
-    def _create_default_mission(self, command: str) -> dict[str, Any]:
-        """Create a safe default mission when LLM is unavailable."""
-        return {
-            "mission_type": "search",
-            "target_description": command[:50] + "..."
-            if len(command) > 50
-            else command,
-            "flight_pattern": "grid",
-            "parameters": {
-                "altitude": 20,
-                "speed": 3,
-                "coverage_area": {"center": {"lat": 0.0, "lon": 0.0}, "radius": 50},
-            },
-            "safety": {
-                "geofence": {"max_altitude": 50, "max_distance": 100},
-                "rtl_battery_threshold": 30,
-            },
         }
 
     def _log_mission_details(self, mission: dict[str, Any]):

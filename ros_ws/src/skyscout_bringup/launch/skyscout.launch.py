@@ -3,8 +3,6 @@
 Launch file for the complete SkyScout system.
 """
 
-import os
-
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, LogInfo
 from launch.substitutions import LaunchConfiguration
@@ -35,14 +33,8 @@ def generate_launch_description():
         executable="llm_agent_node",
         name="llm_agent",
         output="screen",
-        parameters=[
-            {
-                "llm_provider": llm_provider,
-                "api_key": os.getenv("OPENAI_API_KEY", "")
-                if llm_provider == "openai"
-                else os.getenv("GEMINI_API_KEY", ""),
-            }
-        ],
+        # The agent reads OPENAI_API_KEY or GEMINI_API_KEY itself.
+        parameters=[{"llm_provider": llm_provider}],
     )
 
     # Mission Planner Node

@@ -39,7 +39,7 @@ def test_llm_client(provider: str = "openai"):
         context = {
             "battery_percent": 85,
             "position": {"lat": 37.4419, "lon": -122.1430, "alt": 0},
-            "weather": "Clear",
+            "weather": {"conditions": "Clear"},
             "time": "Day",
         }
 
