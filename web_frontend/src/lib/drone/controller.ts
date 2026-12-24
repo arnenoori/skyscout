@@ -105,6 +105,8 @@ export class DroneController {
   sendCommand = (text: string) => {
     // Nobody who types "stop" wants a mission planned for it.
     if (TYPED_STOP.test(text)) return this.emergencyStop();
+    // A command for the simulator itself, such as SIMULATE:BATTERY:100.
+    if (text.startsWith('SIMULATE:')) return this.#publish(text);
 
     if (!this.#link) {
       this.#reportNotSent();
@@ -151,12 +153,20 @@ export class DroneController {
     const session = this.#session;
     if (!this.#link) return Promise.resolve();
 
-    return this.#link.setMock(mode === 'mock').then(({ success, message }) => {
-      // The connection may have changed while the drone was answering.
-      if (session !== this.#session) return;
-      if (success) this.#options.saveMode(mode);
-      this.#set(success ? { mode, modeNotice: null } : { modeNotice: message });
-    });
+    return this.#link.setMock(mode === 'mock').then(
+      ({ success, message }) => {
+        // The connection may have changed while the drone was answering.
+        if (session !== this.#session) return;
+        // After a refusal, do not ask for the same thing on every visit.
+        this.#options.saveMode(success ? mode : this.#state.mode);
+        this.#set(
+          success ? { mode, modeNotice: null } : { modeNotice: message }
+        );
+      },
+      (error: Error) => {
+        if (session === this.#session) this.#set({ modeNotice: error.message });
+      }
+    );
   };
 
   #set(change: Partial<DroneState>) {
@@ -312,9 +322,9 @@ export class DroneController {
       if (!plan || this.#isFromBeforeStop(plan)) return;
       this.#isStopped = false;
       // A late plan for an older command does not end the wait for this one.
-      const { pendingCommand } = this.#state;
+      const lastCommand = this.#state.commands.at(-1)?.text;
       const isAwaited =
-        plan.command === undefined || plan.command === pendingCommand;
+        plan.command === undefined || plan.command === lastCommand;
       if (isAwaited) clearTimeout(this.#planTimer);
       // A new plan starts a new flight: the old route no longer applies.
       this.#set({
