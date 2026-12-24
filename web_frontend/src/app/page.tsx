@@ -1,12 +1,16 @@
 import type { Metadata } from 'next';
-import { SkyScoutDashboard } from '@/components/SkyScoutDashboard';
+import { Dashboard } from '@/components/Dashboard';
+import { DroneProvider } from '@/lib/drone/drone-context';
 
 export const metadata: Metadata = {
-  title: 'SkyScout Dashboard',
-  description:
-    'Command and monitor ROS2 drone missions from a Next.js dashboard.',
+  title: 'SkyScout',
+  description: 'Fly a drone by telling it what to do.',
 };
 
 export default function Home() {
-  return <SkyScoutDashboard />;
+  return (
+    <DroneProvider>
+      <Dashboard />
+    </DroneProvider>
+  );
 }

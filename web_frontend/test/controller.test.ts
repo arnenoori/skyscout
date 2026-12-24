@@ -307,6 +307,17 @@ test('waypoints keep their number, and a new plan clears the route', () => {
   assert.deepEqual(controller.getState().waypoints, []);
 });
 
+test('the trail grows only while the drone moves', () => {
+  const drone = connectDrone();
+  for (const x of [0, 0, 0.4, 0.9, 1.1, 2.5]) {
+    drone.report('/navigation/current_position', { x, y: 0, z: 0 });
+  }
+  assert.deepEqual(
+    controller.getState().trail.map((at) => at.x),
+    [0, 1.1, 2.5]
+  );
+});
+
 test('survives a message that is not JSON', () => {
   const log = mock.method(console, 'error', () => {});
   const drone = connectDrone();

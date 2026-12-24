@@ -5,91 +5,107 @@
 @layer base {
   :root {
     --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
+    --foreground: 0 0% 9%;
+    --muted: 0 0% 95%;
+    --muted-foreground: 0 0% 38%;
+    --border: 0 0% 88%;
+    /* Sky blue: `primary` behind dark text, `brand` as text on the page. */
     --primary: 199 89% 48%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 199 89% 48%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 199 89% 48%;
+    --primary-foreground: 0 0% 4%;
+    --brand: 201 96% 32%;
+    --stop: 0 72% 46%;
+    --stop-foreground: 0 0% 100%;
+    --alert: 0 74% 42%;
+    /* Only for "this drone is simulated". */
+    --simulation: 45 93% 47%;
+    --simulation-foreground: 0 0% 4%;
     --radius: 0.75rem;
   }
 
   .dark {
-    --background: 222 47% 11%;
-    --foreground: 210 40% 98%;
-    --card: 224 71% 4%;
-    --card-foreground: 210 40% 98%;
-    --popover: 224 71% 4%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 199 89% 48%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 199 89% 48%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 199 89% 48%;
+    --background: 0 0% 8%;
+    --foreground: 0 0% 96%;
+    --muted: 0 0% 15%;
+    --muted-foreground: 0 0% 66%;
+    --border: 0 0% 20%;
+    --brand: 199 89% 56%;
+    --alert: 0 91% 71%;
   }
-}
 
-@layer base {
   * {
     @apply border-border;
   }
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
+  }
+  summary {
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
   }
 }
 
-@layer utilities {
-  .glassmorphism {
-    @apply backdrop-blur-xl bg-white/10 dark:bg-black/10 border border-white/20 dark:border-white/10;
+@layer components {
+  .drone-marker {
+    @apply pointer-events-none z-10 size-10 text-primary;
+  }
+  .drone-marker::before {
+    content: '';
+    @apply absolute inset-0 rounded-full bg-current opacity-20;
+  }
+  /* The drone only moves on screen while it is in the air. */
+  .drone-marker[data-flying='true']::before {
+    animation: drone-pulse 2s ease-out infinite;
+  }
+  .drone-marker svg {
+    @apply relative size-full;
   }
 
-  .glassmorphism-card {
-    @apply backdrop-blur-md bg-white/70 dark:bg-black/40 border border-gray-200/50 dark:border-gray-700/50;
+  .waypoint-marker {
+    @apply pointer-events-none flex size-6 items-center justify-center rounded-full bg-background text-xs font-medium tabular-nums text-foreground shadow;
   }
-
-  .gradient-primary {
-    @apply bg-gradient-to-r from-cyan-500 to-blue-500;
+  .waypoint-marker[data-target='true'] {
+    @apply bg-primary text-primary-foreground;
   }
+}
 
-  .gradient-accent {
-    @apply bg-gradient-to-r from-purple-500 to-pink-500;
+/* MapLibre's own corner text, in the colours of the page. Outside a layer,
+   because Tailwind drops layered classes it cannot find in the source. */
+.maplibregl-map {
+  font-family: inherit;
+}
+.maplibregl-map .maplibregl-ctrl.maplibregl-ctrl-attrib,
+.maplibregl-map .maplibregl-ctrl.maplibregl-ctrl-scale {
+  background-color: hsl(var(--background) / 0.8);
+  color: hsl(var(--foreground));
+}
+.maplibregl-map .maplibregl-ctrl.maplibregl-ctrl-scale {
+  border-color: hsl(var(--foreground) / 0.6);
+}
+.maplibregl-map .maplibregl-ctrl.maplibregl-ctrl-attrib a {
+  color: inherit;
+}
+.dark .maplibregl-ctrl-attrib-button {
+  filter: invert(1);
+}
+
+@keyframes drone-pulse {
+  from {
+    transform: scale(0.8);
+    opacity: 0.45;
   }
-
-  .text-gradient {
-    @apply bg-clip-text text-transparent bg-gradient-to-r from-cyan-500 to-blue-500;
+  to {
+    transform: scale(2);
+    opacity: 0;
   }
+}
 
-  .animate-float {
-    animation: float 3s ease-in-out infinite;
-  }
-
-  @keyframes float {
-    0%,
-    100% {
-      transform: translateY(0);
-    }
-    50% {
-      transform: translateY(-10px);
-    }
+@media (prefers-reduced-motion: reduce) {
+  .drone-marker[data-flying='true']::before {
+    animation: none;
   }
 }

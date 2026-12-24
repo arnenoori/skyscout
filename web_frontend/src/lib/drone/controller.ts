@@ -8,10 +8,12 @@ import type {
 } from './types.ts';
 
 const MAX_WAYPOINTS = 10;
-const MAX_TRAIL_POINTS = 100;
+const MAX_TRAIL_POINTS = 2000;
+/** Metres between trail points, so a hovering drone adds none. */
+const TRAIL_SPACING = 1;
 const PLAN_TIMEOUT_MS = 30_000;
 const MAX_RETRY_MS = 30_000;
-const TYPED_STOP = /^\s*(emergency\s+)?stop(\s+now)?[\s.!]*$/i;
+export const TYPED_STOP = /^\s*(emergency\s+)?stop(\s+now)?[\s.!]*$/i;
 
 const NO_CONTACT = {
   battery: null,
@@ -273,9 +275,15 @@ export class DroneController {
     on('/navigation/current_position', 'geometry_msgs/Point', (message) => {
       const { x, y, z } = message as Position;
       const position = { x, y, z };
+      const { trail } = this.#state;
+      const last = trail.at(-1);
+      const hasMoved =
+        !last || Math.hypot(x - last.x, y - last.y) >= TRAIL_SPACING;
       this.#set({
         position,
-        trail: [...this.#state.trail.slice(1 - MAX_TRAIL_POINTS), position],
+        ...(hasMoved && {
+          trail: [...trail.slice(1 - MAX_TRAIL_POINTS), position],
+        }),
       });
     });
 
