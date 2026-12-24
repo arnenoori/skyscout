@@ -73,7 +73,7 @@ class CommandToMissionTest(FlightTest):
             ros_stubs.String(data=json.dumps(plan("polygon", vertices=corners))),
         )
 
-        self.graph.run(8)
+        self.graph.run(15)
 
         first = self.graph.messages("navigation/waypoint")[0]
         self.assertEqual((first.x, first.y, first.z), (0.0, 0.0, 30.0))

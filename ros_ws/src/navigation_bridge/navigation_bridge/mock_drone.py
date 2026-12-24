@@ -52,6 +52,11 @@ class MockDrone:
         # Timing
         self.last_update_time = time.time()
 
+    @property
+    def is_coming_down(self) -> bool:
+        """Landing or flying home. No waypoint overrides that, only arming again."""
+        return self.mode in (DroneMode.LAND, DroneMode.RTL)
+
     def arm(self) -> bool:
         """Arm the drone."""
         if self.battery_percent < 25:
@@ -100,7 +105,7 @@ class MockDrone:
 
     def goto(self, lat: float, lon: float, alt: float) -> bool:
         """Fly to a specific position."""
-        if not self.is_armed:
+        if not self.is_armed or self.is_coming_down:
             return False
 
         # Check geofence
@@ -257,16 +262,12 @@ class MockDrone:
                     pass
         elif scenario == "GPS":
             if value == "LOST":
-                # Simulate GPS loss by setting mode
-                self.mode = DroneMode.LAND
+                # It no longer knows where it is, so it comes down here
+                self.land()
         elif scenario == "WIND":
             if value == "STRONG":
                 # Could add position drift here
                 pass
-        elif (
-            scenario == "OBSTACLE"
-            and value == "AHEAD"
-            and self.mode not in (DroneMode.LAND, DroneMode.RTL)
-        ):
+        elif scenario == "OBSTACLE" and value == "AHEAD" and not self.is_coming_down:
             # Stop movement, but never hang in the air on the way down
             self.target_reached = True

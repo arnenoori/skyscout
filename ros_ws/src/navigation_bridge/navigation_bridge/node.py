@@ -39,6 +39,9 @@ class NavigationBridgeNode(Node):
             self.get_logger().warn("Real MAVLink not implemented yet, using mock")
             self.use_mock = True
         self.drone = MockDrone()
+        self.last_mode = self.drone.mode
+        # The status to publish once the drone reaches its current target
+        self.arrival_status = None
 
         # Create subscribers
         self.waypoint_subscriber = self.create_subscription(
@@ -135,23 +138,21 @@ class NavigationBridgeNode(Node):
         lon = self.drone.home_position["lon"] + (msg.x / 111111.0)
         alt = msg.z
 
-        success = self.drone.goto(lat, lon, alt)
+        # The planner matches answers to waypoints by position
+        position = {"x": msg.x, "y": msg.y, "z": msg.z}
 
-        if success:
-            self.publish_status(
-                {
-                    "action": "waypoint_accepted",
-                    "position": {"x": msg.x, "y": msg.y, "z": msg.z},
-                }
-            )
+        if self.drone.goto(lat, lon, alt):
+            self.arrival_status = {"action": "waypoint_reached", "position": position}
+            self.publish_status({"action": "waypoint_accepted", "position": position})
         else:
+            if not self.drone.is_armed:
+                reason = "not_armed"
+            elif self.drone.is_coming_down:
+                reason = "coming_down"
+            else:
+                reason = "geofence_violation"
             self.publish_status(
-                {
-                    "action": "waypoint_rejected",
-                    "reason": "geofence_violation"
-                    if self.drone.is_armed
-                    else "not_armed",
-                }
+                {"action": "waypoint_rejected", "position": position, "reason": reason}
             )
 
     def arm_callback(self, msg):
@@ -198,6 +199,7 @@ class NavigationBridgeNode(Node):
 
         success = self.drone.takeoff(altitude)
         if success:
+            self.arrival_status = {"action": "takeoff_complete"}
             self.publish_status(
                 {"action": "takeoff_initiated", "target_altitude": altitude}
             )
@@ -249,26 +251,20 @@ class NavigationBridgeNode(Node):
         armed_msg.data = telemetry["armed"]
         self.armed_publisher.publish(armed_msg)
 
-        # Log important state changes
-        if hasattr(self, "_last_mode") and self._last_mode != telemetry["mode"]:
-            self.get_logger().info(
-                f"Mode changed: {self._last_mode} → {telemetry['mode']}"
-            )
-            self.publish_status({"action": "mode_change", "mode": telemetry["mode"]})
-        self._last_mode = telemetry["mode"]
-
-        # Check for target reached
-        if (
-            telemetry.get("target_reached", False)
-            and hasattr(self, "_last_target_reached")
-            and not self._last_target_reached
-        ):
-            self.publish_status({"action": "waypoint_reached"})
-        self._last_target_reached = telemetry.get("target_reached", False)
-
     def update_drone(self):
-        """Update mock drone state."""
+        """Update mock drone state and report what changed."""
         self.drone.update()
+
+        if self.drone.mode != self.last_mode:
+            self.last_mode = self.drone.mode
+            self.get_logger().info(f"Mode changed to {self.last_mode.value}")
+            self.publish_status({"action": "mode_change", "mode": self.last_mode.value})
+
+        if self.drone.is_coming_down:
+            self.arrival_status = None
+        elif self.arrival_status and self.drone.target_reached:
+            arrival, self.arrival_status = self.arrival_status, None
+            self.publish_status(arrival)
 
     def publish_status(self, status_data):
         """Publish navigation status update."""
@@ -308,6 +304,10 @@ class NavigationBridgeNode(Node):
             if len(parts) >= 2:
                 scenario = parts[1]
                 value = parts[2] if len(parts) > 2 else None
+
+                if scenario == "OBSTACLE" and value == "AHEAD":
+                    # The drone stops short, so it never arrives
+                    self.arrival_status = None
 
                 if hasattr(self.drone, "simulate_scenario"):
                     self.drone.simulate_scenario(scenario, value)
