@@ -1,3 +1,4 @@
+import { isStopRequest } from './stop-request.ts';
 import type {
   ConnectionMode,
   DroneLink,
@@ -11,7 +12,6 @@ const MAX_WAYPOINTS = 10;
 const MAX_TRAIL_POINTS = 100;
 const PLAN_TIMEOUT_MS = 30_000;
 const MAX_RETRY_MS = 30_000;
-const TYPED_STOP = /^\s*(emergency\s+)?stop(\s+now)?[\s.!]*$/i;
 
 const NO_CONTACT = {
   battery: null,
@@ -104,7 +104,7 @@ export class DroneController {
 
   sendCommand = (text: string) => {
     // Nobody who types "stop" wants a mission planned for it.
-    if (TYPED_STOP.test(text)) return this.emergencyStop();
+    if (isStopRequest(text)) return this.emergencyStop();
     // A command for the simulator itself, such as SIMULATE:BATTERY:100.
     if (text.startsWith('SIMULATE:')) return this.#publish(text);
 

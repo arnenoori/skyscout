@@ -344,3 +344,39 @@ test('survives a message that is not JSON', () => {
   assert.equal(controller.getState().plan, null);
   log.mock.restore();
 });
+
+test('any plain way to ask for a stop lands the drone, a mission still flies', () => {
+  const drone = connectDrone();
+  const stops = [
+    'stop',
+    'Stop the drone',
+    'Please stop',
+    'Land now',
+    'Emergency landing',
+    'Emergency! Stop!',
+    'Abort the mission',
+    'Cancel',
+    'Return home',
+    'Come back',
+    'Do not take off',
+    'Don\u2019t take off',
+    'Stay on the ground',
+  ];
+  stops.forEach((sentence) => controller.sendCommand(sentence));
+  assert.deepEqual(
+    drone.sent,
+    stops.map(() => 'EMERGENCY STOP')
+  );
+
+  drone.sent = [];
+  const missions = [
+    'Search the landing area',
+    'Find the bus stop',
+    'Land survey of the farm',
+    'Emergency response to GPS coordinates 37.7749, -122.4194',
+    'Look for a missing person, then return home',
+    'Search the mission',
+  ];
+  missions.forEach((sentence) => controller.sendCommand(sentence));
+  assert.deepEqual(drone.sent, missions);
+});
