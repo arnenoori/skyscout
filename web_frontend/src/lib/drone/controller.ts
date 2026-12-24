@@ -1,0 +1,293 @@
+import type {
+  ConnectionMode,
+  DroneLink,
+  DroneState,
+  LinkEvents,
+  MissionPlan,
+  Position,
+} from './types.ts';
+
+const MAX_WAYPOINTS = 10;
+const MAX_TRAIL_POINTS = 100;
+const PLAN_TIMEOUT_MS = 30_000;
+const MAX_RETRY_MS = 30_000;
+const TYPED_STOP = /^\s*(emergency\s+)?stop(\s+now)?[\s.!]*$/i;
+
+const NO_CONTACT = {
+  battery: null,
+  position: null,
+  armed: null,
+  flightMode: null,
+  mission: null,
+} satisfies Partial<DroneState>;
+
+export const INITIAL_STATE: DroneState = {
+  link: 'connecting',
+  mode: 'mock',
+  modeNotice: null,
+  ...NO_CONTACT,
+  plan: null,
+  waypoints: [],
+  trail: [],
+  commands: [],
+  pendingCommand: null,
+  commandError: null,
+};
+
+interface ControllerOptions {
+  openLink: (events: LinkEvents) => void;
+  loadMode: () => ConnectionMode;
+  saveMode: (mode: ConnectionMode) => void;
+}
+
+function parseJson(message: unknown): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse((message as { data: string }).data);
+    return typeof value === 'object'
+      ? (value as Record<string, unknown>)
+      : null;
+  } catch {
+    console.error('The drone sent a message that is not JSON:', message);
+    return null;
+  }
+}
+
+/** Holds everything the dashboard shows, and the only way to talk to the drone. */
+export class DroneController {
+  #state = INITIAL_STATE;
+  #listeners = new Set<() => void>();
+  #options: ControllerOptions;
+  #link: DroneLink | null = null;
+  /** Goes up with every connection, so events from an older one are ignored. */
+  #session = 0;
+  #failedAttempts = 0;
+  /** After a stop, only the plan for a newer command counts. */
+  #isStopped = false;
+  #commandSinceStop: string | null = null;
+  #retryTimer: ReturnType<typeof setTimeout> | undefined;
+  #planTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(options: ControllerOptions) {
+    this.#options = options;
+  }
+
+  getState = () => this.#state;
+
+  subscribe = (listener: () => void) => {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  };
+
+  connect = () => {
+    this.#failedAttempts = 0;
+    this.#set({ link: 'connecting' });
+    this.#open();
+  };
+
+  disconnect = () => {
+    this.#session += 1;
+    this.#dropLink();
+    this.#set({ link: 'disconnected' });
+  };
+
+  sendCommand = (text: string) => {
+    // Nobody who types "stop" wants a mission planned for it.
+    if (TYPED_STOP.test(text)) return this.emergencyStop();
+
+    if (!this.#publish(text)) return false;
+    this.#commandSinceStop = text;
+
+    const { commands } = this.#state;
+    this.#set({
+      commands: [
+        ...commands,
+        { id: commands.length + 1, text, sentAt: new Date() },
+      ],
+      pendingCommand: text,
+      commandError: null,
+    });
+    clearTimeout(this.#planTimer);
+    this.#planTimer = setTimeout(() => {
+      this.#set({
+        pendingCommand: null,
+        commandError:
+          'No plan came back after 30 seconds. Check that the LLM agent is running, then send it again.',
+      });
+    }, PLAN_TIMEOUT_MS);
+    return true;
+  };
+
+  emergencyStop = () => {
+    if (!this.#publish('EMERGENCY STOP')) return false;
+    this.#isStopped = true;
+    this.#commandSinceStop = null;
+    clearTimeout(this.#planTimer);
+    this.#set({ pendingCommand: null, commandError: null });
+    return true;
+  };
+
+  simulate = (scenario: string) => {
+    this.#publish(`SIMULATE:${scenario}`);
+  };
+
+  setMode = (mode: ConnectionMode): Promise<void> => {
+    const session = this.#session;
+    if (!this.#link) return Promise.resolve();
+
+    return this.#link.setMock(mode === 'mock').then(({ success, message }) => {
+      // The connection may have changed while the drone was answering.
+      if (session !== this.#session) return;
+      if (success) this.#options.saveMode(mode);
+      this.#set(success ? { mode, modeNotice: null } : { modeNotice: message });
+    });
+  };
+
+  #set(change: Partial<DroneState>) {
+    this.#state = { ...this.#state, ...change };
+    this.#listeners.forEach((listener) => listener());
+  }
+
+  #publish(data: string) {
+    if (!this.#link) {
+      this.#set({
+        commandError: 'Not sent: there is no connection to the drone.',
+      });
+      return false;
+    }
+    this.#link.publish('/web_command', data);
+    return true;
+  }
+
+  /** The planner ignores such a plan too, so it must not look active here. */
+  #isFromBeforeStop(plan: Record<string, unknown>) {
+    if (!this.#isStopped) return false;
+    if (this.#commandSinceStop === null) return true;
+    return (
+      typeof plan.command === 'string' &&
+      plan.command !== this.#commandSinceStop
+    );
+  }
+
+  #dropLink() {
+    clearTimeout(this.#retryTimer);
+    clearTimeout(this.#planTimer);
+    this.#link?.close();
+    this.#link = null;
+    const lostCommand = this.#state.pendingCommand !== null;
+    this.#set({
+      ...NO_CONTACT,
+      pendingCommand: null,
+      ...(lostCommand && {
+        commandError: 'The connection dropped before a plan came back.',
+      }),
+    });
+  }
+
+  #open() {
+    this.#session += 1;
+    this.#dropLink();
+    const session = this.#session;
+
+    this.#options.openLink({
+      onOpen: (link) => {
+        if (session !== this.#session) {
+          link.close();
+          return;
+        }
+        this.#link = link;
+        this.#failedAttempts = 0;
+        this.#set({ link: 'connected' });
+        this.#listen(link, session);
+        void this.setMode(this.#options.loadMode());
+      },
+      onClose: () => {
+        if (session !== this.#session) return;
+        this.#session += 1;
+        this.#link = null;
+        this.#dropLink();
+        this.#set({ link: 'retrying' });
+        const delay = Math.min(1000 * 2 ** this.#failedAttempts, MAX_RETRY_MS);
+        this.#failedAttempts += 1;
+        this.#retryTimer = setTimeout(() => this.#open(), delay);
+      },
+    });
+  }
+
+  #listen(link: DroneLink, session: number) {
+    const on = (
+      topic: string,
+      type: string,
+      handle: (message: unknown) => void
+    ) =>
+      link.subscribe(topic, type, (message) => {
+        if (session === this.#session) handle(message);
+      });
+
+    on('/navigation/battery_level', 'std_msgs/Float32', (message) => {
+      const battery = Math.round((message as { data: number }).data);
+      if (battery !== this.#state.battery) this.#set({ battery });
+    });
+
+    on('/navigation/armed', 'std_msgs/Bool', (message) => {
+      const armed = (message as { data: boolean }).data;
+      if (armed !== this.#state.armed) this.#set({ armed });
+    });
+
+    on('/navigation/current_position', 'geometry_msgs/Point', (message) => {
+      const { x, y, z } = message as Position;
+      const position = { x, y, z };
+      this.#set({
+        position,
+        trail: [...this.#state.trail.slice(1 - MAX_TRAIL_POINTS), position],
+      });
+    });
+
+    on('/navigation/status', 'std_msgs/String', (message) => {
+      const status = parseJson(message);
+      // Other actions carry a `mode` that is not a flight mode.
+      if (status?.action === 'mode_change' && typeof status.mode === 'string') {
+        this.#set({ flightMode: status.mode });
+      }
+    });
+
+    on('/navigation/waypoint', 'geometry_msgs/Point', (message) => {
+      const { x, y, z } = message as Position;
+      const { waypoints } = this.#state;
+      const number = (waypoints.at(-1)?.number ?? 0) + 1;
+      this.#set({
+        waypoints: [...waypoints.slice(1 - MAX_WAYPOINTS), { x, y, z, number }],
+      });
+    });
+
+    on('/mission_status', 'std_msgs/String', (message) => {
+      const status = parseJson(message);
+      if (!status) return;
+      this.#set({
+        mission: {
+          state: String(status.state ?? 'UNKNOWN'),
+          message: String(status.message ?? ''),
+        },
+      });
+    });
+
+    on('/mission_plan', 'std_msgs/String', (message) => {
+      const plan = parseJson(message);
+      if (!plan || this.#isFromBeforeStop(plan)) return;
+      this.#isStopped = false;
+      // A late plan for an older command does not end the wait for this one.
+      const { pendingCommand } = this.#state;
+      const isAwaited =
+        plan.command === undefined || plan.command === pendingCommand;
+      if (isAwaited) clearTimeout(this.#planTimer);
+      // A new plan starts a new flight: the old route no longer applies.
+      this.#set({
+        plan: plan as unknown as MissionPlan,
+        waypoints: [],
+        trail: [],
+        ...(isAwaited && { pendingCommand: null, commandError: null }),
+      });
+    });
+  }
+}

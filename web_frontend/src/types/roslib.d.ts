@@ -23,7 +23,8 @@ declare module 'roslib' {
     constructor(options: { ros: Ros; name: string; serviceType: string });
     callService(
       request: ServiceRequest,
-      callback: (result: Record<string, unknown>) => void
+      callback: (result: Record<string, unknown>) => void,
+      failedCallback?: (error: string) => void
     ): void;
   }
 

@@ -4,14 +4,17 @@ import React from 'react';
 import { Plane, Cpu } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
-import { useROS } from '@/contexts/ROSContext';
+import { useDrone, useDroneController } from '@/lib/drone/drone-context';
 
 export function ConnectionModeSelector() {
-  const { connectionMode, setConnectionMode, connected } = useROS();
+  const { setMode } = useDroneController();
+  const connectionMode = useDrone((state) => state.mode);
+  const connected = useDrone((state) => state.link === 'connected');
+  const notice = useDrone((state) => state.modeNotice);
   const isMock = connectionMode === 'mock';
 
   const handleToggle = (checked: boolean) => {
-    setConnectionMode(checked ? 'real' : 'mock');
+    void setMode(checked ? 'real' : 'mock');
   };
 
   return (
@@ -49,6 +52,12 @@ export function ConnectionModeSelector() {
           SIMULATION MODE
         </Badge>
       )}
+      <p
+        role="status"
+        className="basis-full text-xs text-muted-foreground empty:hidden"
+      >
+        {notice}
+      </p>
     </div>
   );
 }
