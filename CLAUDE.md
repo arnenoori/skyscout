@@ -22,4 +22,10 @@ python -m unittest discover -s tests                 # Python tests, no ROS need
 - Do not set attributes on a node that rclpy already uses, such as `context`, `publishers` or `timers`.
 - A flight bug gets a test in `tests/` that fails without the fix. The tests run the real nodes on `tests/ros_stubs.py`.
 - Never let the dashboard or the docs claim a real drone is connected.
-- Commit messages follow Conventional Commits (`fix:`, `docs:`, `ci:`).
+- Commit when the user asks for it, after each milestone or larger feature. Messages are descriptive and follow Conventional Commits (`fix:`, `docs:`, `ci:`).
+
+## Where this is going
+
+1. Reliable plans from the language model: check every value, handle made-up ones
+2. Simulator tests with Gazebo before any real flight
+3. A path from cloud models to models on the drone
