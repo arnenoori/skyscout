@@ -1,7 +1,7 @@
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { DroneState, Position, Waypoint } from '../drone/types';
-import { toLngLat, type LngLat } from './geo';
+import { GRID_SPACING, toLngLat, type LngLat } from './geo';
 
 export type MapTheme = 'light' | 'dark';
 
@@ -13,9 +13,21 @@ const CREDITS_HEIGHT = 24;
 const WIDE = '(min-width: 640px)';
 const TILES: Record<MapTheme, string> = {
   light:
+    process.env.NEXT_PUBLIC_MAP_TILES_LIGHT ??
     'https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{ratio}.png',
-  dark: 'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{ratio}.png',
+  dark:
+    process.env.NEXT_PUBLIC_MAP_TILES_DARK ??
+    'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{ratio}.png',
 };
+const CREDIT =
+  process.env.NEXT_PUBLIC_MAP_CREDIT ??
+  '&copy; <a href="https://stadiamaps.com/">Stadia Maps</a> &copy; <a href="https://openmaptiles.org/">OpenMapTiles</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+/** A plain grid lies under the tiles and shows wherever they do not load. */
+const GRID: Record<MapTheme, { ground: string; line: string }> = {
+  light: { ground: '#f2f2f2', line: '#d4d4d4' },
+  dark: { ground: '#262626', line: '#404040' },
+};
+const GRID_REACH = 1000;
 
 const DRONE_ICON = `
   <svg viewBox="0 0 40 40" aria-hidden="true">
@@ -23,21 +35,54 @@ const DRONE_ICON = `
     <path d="M20 13.5 25.5 25 20 22.5 14.5 25Z" fill="white" />
   </svg>`;
 
-function mapStyle(theme: MapTheme): maplibregl.StyleSpecification {
+function mapStyle(
+  theme: MapTheme,
+  home: LngLat
+): maplibregl.StyleSpecification {
   const ratio = window.devicePixelRatio > 1 ? '@2x' : '';
   return {
     version: 8,
     sources: {
+      grid: { type: 'geojson', data: gridLines(home) },
       tiles: {
         type: 'raster',
         tiles: [TILES[theme].replace('{ratio}', ratio)],
         tileSize: 256,
         maxzoom: 20,
-        attribution:
-          '&copy; <a href="https://stadiamaps.com/">Stadia Maps</a> &copy; <a href="https://openmaptiles.org/">OpenMapTiles</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+        attribution: CREDIT,
       },
     },
-    layers: [{ id: 'tiles', type: 'raster', source: 'tiles' }],
+    layers: [
+      {
+        id: 'ground',
+        type: 'background',
+        paint: { 'background-color': GRID[theme].ground },
+      },
+      {
+        id: 'grid',
+        type: 'line',
+        source: 'grid',
+        paint: { 'line-color': GRID[theme].line },
+      },
+      { id: 'tiles', type: 'raster', source: 'tiles' },
+    ],
+  };
+}
+
+function gridLines(home: LngLat): GeoJSON.Feature {
+  const at = (x: number, y: number) => toLngLat({ x, y }, home);
+  const steps = (GRID_REACH * 2) / GRID_SPACING + 1;
+  const coordinates = Array.from({ length: steps }, (_, i) => {
+    const offset = i * GRID_SPACING - GRID_REACH;
+    return [
+      [at(offset, -GRID_REACH), at(offset, GRID_REACH)],
+      [at(-GRID_REACH, offset), at(GRID_REACH, offset)],
+    ];
+  }).flat();
+  return {
+    type: 'Feature',
+    properties: {},
+    geometry: { type: 'MultiLineString', coordinates },
   };
 }
 
@@ -60,13 +105,24 @@ export class MapView {
 
   constructor(
     container: HTMLElement,
-    { theme, home, state }: { theme: MapTheme; home: LngLat; state: DroneState }
+    {
+      theme,
+      home,
+      state,
+      onTiles,
+    }: {
+      theme: MapTheme;
+      home: LngLat;
+      state: DroneState;
+      /** Says whether there is a street map, and again if that changes. */
+      onTiles: (haveLoaded: boolean) => void;
+    }
   ) {
     this.#home = home;
     this.#shown = state;
     this.#map = new maplibregl.Map({
       container,
-      style: mapStyle(theme),
+      style: mapStyle(theme, home),
       center: home,
       zoom: 17,
       attributionControl: { compact: true },
@@ -86,6 +142,7 @@ export class MapView {
 
     // Also fires after a theme change, which drops everything but the tiles.
     this.#map.on('style.load', () => this.#addTrail());
+    this.#watchTiles(onTiles);
     this.#drawAll();
     this.#fitMission(0);
   }
@@ -95,11 +152,14 @@ export class MapView {
   }
 
   setTheme(theme: MapTheme) {
-    this.#map.setStyle(mapStyle(theme));
+    this.#map.setStyle(mapStyle(theme, this.#home));
   }
 
   setHome(home: LngLat) {
     this.#home = home;
+    this.#map
+      .getSource<maplibregl.GeoJSONSource>('grid')
+      ?.setData(gridLines(home));
     this.#drawAll();
     this.#fitMission(0);
   }
@@ -127,6 +187,24 @@ export class MapView {
       duration: 500,
     });
   };
+
+  /** Failing tiles raise no error for every reason, so look at the result. */
+  #watchTiles(onTiles: (haveLoaded: boolean) => void) {
+    let haveLoaded: boolean | null = null;
+    const report = (value: boolean) => {
+      if (value === haveLoaded) return;
+      haveLoaded = value;
+      onTiles(value);
+    };
+    this.#map.on('sourcedata', ({ sourceId, tile }) => {
+      if (sourceId === 'tiles' && tile?.state === 'loaded') report(true);
+    });
+    // A tile that fails on the network does not wake the map up by itself.
+    this.#map.on('error', () => this.#map.triggerRepaint());
+    this.#map.on('idle', () => {
+      if (haveLoaded === null) report(false);
+    });
+  }
 
   #drawAll() {
     this.#drawDrone();

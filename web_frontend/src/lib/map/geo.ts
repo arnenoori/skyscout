@@ -2,6 +2,9 @@ import type { Position } from '../drone/types';
 
 export type LngLat = [longitude: number, latitude: number];
 
+/** Metres between the lines of the grid under the map. */
+export const GRID_SPACING = 50;
+
 const METRES_PER_DEGREE = 111_000;
 
 /** Turns metres from home into a place on the map. */
