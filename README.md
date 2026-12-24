@@ -46,10 +46,10 @@ For frontend development:
 
 For ROS development:
 
-- Ubuntu 22.04
-- ROS2 Iron
+- Ubuntu 24.04
+- ROS2 Jazzy
 - `rosbridge_suite`
-- Python 3.10+
+- Python 3.12
 - `colcon`
 
 For LLM-backed mission planning:
@@ -88,8 +88,10 @@ npm run verify
 
 ```bash
 cd ros_ws
-source /opt/ros/iron/setup.bash
-rosdep install --from-paths src --ignore-src -r -y --rosdistro iron
+source /opt/ros/jazzy/setup.bash
+rosdep update
+rosdep install --from-paths src --ignore-src -y
+pip install --break-system-packages --ignore-installed -r src/llm_agent/requirements.txt
 colcon build --symlink-install
 source install/setup.bash
 ```
@@ -122,21 +124,22 @@ ruff check .
 ruff format --check .
 ```
 
-ROS package tests:
+ROS linters, and a mission with the real nodes on the mock drone:
 
 ```bash
 cd ros_ws
-source /opt/ros/iron/setup.bash
+source /opt/ros/jazzy/setup.bash
 source install/setup.bash
 colcon test --event-handlers console_direct+
 colcon test-result --verbose
+./smoke_test.sh
 ```
 
 CI runs three jobs:
 
 - Web quality gates: npm install, ESLint, TypeScript, Prettier, Knip, React Doctor, npm audit, Next build
 - Python checks: Ruff and fast unit tests
-- ROS workspace: dependency install, colcon build, colcon test
+- ROS workspace: dependency install, colcon build, linters, and a mission flown by the real nodes on the mock drone
 
 ## Current Limitations
 
