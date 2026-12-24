@@ -198,12 +198,12 @@ class NavigationBridgeNode(Node):
         position_msg.y = (
             telemetry["position"]["lat"] - self.drone.home_position["lat"]
         ) * 111111.0
-        position_msg.z = telemetry["position"]["alt"]
+        position_msg.z = float(telemetry["position"]["alt"])
         self.position_publisher.publish(position_msg)
 
         # Publish battery
         battery_msg = Float32()
-        battery_msg.data = telemetry["battery_percent"]
+        battery_msg.data = float(telemetry["battery_percent"])
         self.battery_publisher.publish(battery_msg)
 
         # Publish armed status

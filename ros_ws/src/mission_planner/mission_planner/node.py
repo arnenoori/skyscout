@@ -23,6 +23,20 @@ class MissionState(enum.Enum):
     ABORTED = 8
 
 
+def _is_number(value, low: float, high: float) -> bool:
+    """True for a real number in range. JSON can hold NaN, text and booleans."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and low <= value <= high
+    )
+
+
+def _point(x: float, y: float, z: float) -> Point:
+    """Build a Point from any number. ROS rejects whole numbers sent as int."""
+    return Point(x=float(x), y=float(y), z=float(z))
+
+
 class MissionPlannerNode(Node):
     """
     ROS2 node that executes structured mission plans received from the LLM agent.
@@ -74,12 +88,12 @@ class MissionPlannerNode(Node):
         """Process new mission plan from LLM agent."""
         try:
             mission_data = json.loads(msg.data)
-            self.get_logger().info(
-                f"Received mission plan: {mission_data['mission_type']}"
-            )
 
             # Validate mission plan
             if self.validate_mission_plan(mission_data):
+                self.get_logger().info(
+                    f"Received mission plan: {mission_data['mission_type']}"
+                )
                 self.current_mission = mission_data
                 self.current_state = MissionState.PLANNING
                 self.publish_status("Mission accepted, beginning planning")
@@ -142,7 +156,7 @@ class MissionPlannerNode(Node):
             self.waypoints = self._generate_polygon_pattern(coverage_area, altitude)
         else:
             # Default to single point
-            self.waypoints = [Point(x=0, y=0, z=altitude)]
+            self.waypoints = [_point(x=0, y=0, z=altitude)]
 
         self.current_waypoint_index = 0
         self.get_logger().info(f"Generated {len(self.waypoints)} waypoints")
@@ -171,7 +185,7 @@ class MissionPlannerNode(Node):
         self.get_logger().info(f"Taking off to {altitude}m")
 
         takeoff_msg = Float32()
-        takeoff_msg.data = altitude
+        takeoff_msg.data = float(altitude)
         self.takeoff_publisher.publish(takeoff_msg)
 
         # Move to executing state after a delay
@@ -215,6 +229,10 @@ class MissionPlannerNode(Node):
 
     def validate_mission_plan(self, mission_data):
         """Validate mission plan structure and safety parameters."""
+        if not isinstance(mission_data, dict):
+            self.get_logger().error("Mission plan is not an object")
+            return False
+
         required_fields = [
             "mission_type",
             "target_description",
@@ -229,10 +247,32 @@ class MissionPlannerNode(Node):
                 self.get_logger().error(f"Missing required field: {field}")
                 return False
 
+        parameters = mission_data["parameters"]
+        if not isinstance(parameters, dict):
+            self.get_logger().error("Invalid parameters")
+            return False
+
         # Validate altitude limits
-        altitude = mission_data["parameters"].get("altitude", 0)
-        if altitude < 10 or altitude > 120:
+        altitude = parameters.get("altitude")
+        if not _is_number(altitude, 10, 120):
             self.get_logger().error(f"Invalid altitude: {altitude}")
+            return False
+
+        area = parameters.get("coverage_area")
+        if not isinstance(area, dict) or not _is_number(
+            area.get("radius", 100), 1, 500
+        ):
+            self.get_logger().error(f"Invalid coverage area: {area}")
+            return False
+
+        vertices = area.get("vertices", [])
+        if not isinstance(vertices, list) or not all(
+            isinstance(vertex, dict)
+            and _is_number(vertex.get("x", 0), -10_000, 10_000)
+            and _is_number(vertex.get("y", 0), -10_000, 10_000)
+            for vertex in vertices
+        ):
+            self.get_logger().error(f"Invalid polygon corners: {vertices}")
             return False
 
         return True
@@ -252,18 +292,18 @@ class MissionPlannerNode(Node):
 
         # Simple grid with 20m spacing
         spacing = 20
-        num_lines = int(radius * 2 / spacing)
+        num_lines = max(1, int(radius * 2 / spacing))
 
         for i in range(num_lines):
             y = -radius + i * spacing
             if i % 2 == 0:
                 # Left to right
-                waypoints.append(Point(x=-radius, y=y, z=altitude))
-                waypoints.append(Point(x=radius, y=y, z=altitude))
+                waypoints.append(_point(x=-radius, y=y, z=altitude))
+                waypoints.append(_point(x=radius, y=y, z=altitude))
             else:
                 # Right to left
-                waypoints.append(Point(x=radius, y=y, z=altitude))
-                waypoints.append(Point(x=-radius, y=y, z=altitude))
+                waypoints.append(_point(x=radius, y=y, z=altitude))
+                waypoints.append(_point(x=-radius, y=y, z=altitude))
 
         return waypoints
 
@@ -279,7 +319,7 @@ class MissionPlannerNode(Node):
             r = (i / num_points) * radius
             x = r * math.cos(angle)
             y = r * math.sin(angle)
-            waypoints.append(Point(x=x, y=y, z=altitude))
+            waypoints.append(_point(x=x, y=y, z=altitude))
 
         return waypoints
 
@@ -289,11 +329,11 @@ class MissionPlannerNode(Node):
         radius = coverage_area.get("radius", 100)
 
         # Square perimeter
-        waypoints.append(Point(x=-radius, y=-radius, z=altitude))
-        waypoints.append(Point(x=radius, y=-radius, z=altitude))
-        waypoints.append(Point(x=radius, y=radius, z=altitude))
-        waypoints.append(Point(x=-radius, y=radius, z=altitude))
-        waypoints.append(Point(x=-radius, y=-radius, z=altitude))  # Close the loop
+        waypoints.append(_point(x=-radius, y=-radius, z=altitude))
+        waypoints.append(_point(x=radius, y=-radius, z=altitude))
+        waypoints.append(_point(x=radius, y=radius, z=altitude))
+        waypoints.append(_point(x=-radius, y=radius, z=altitude))
+        waypoints.append(_point(x=-radius, y=-radius, z=altitude))  # Close the loop
 
         return waypoints
 
@@ -304,18 +344,16 @@ class MissionPlannerNode(Node):
 
         # Zigzag with tighter spacing for thorough coverage
         spacing = 10  # 10m between lines
-        num_lines = int(radius * 2 / spacing)
+        num_lines = max(1, int(radius * 2 / spacing))
+        # Intermediate points for smoother zigzag, 20m apart
+        steps = [i * 20 for i in range(int(radius * 2 / 20) + 1)]
 
         for i in range(num_lines):
             y = -radius + i * spacing
-            if i % 2 == 0:
-                # Add intermediate points for smoother zigzag
-                for x in range(-radius, radius + 1, 20):
-                    waypoints.append(Point(x=float(x), y=y, z=altitude))
-            else:
-                # Reverse direction
-                for x in range(radius, -radius - 1, -20):
-                    waypoints.append(Point(x=float(x), y=y, z=altitude))
+            # Every other line runs in the reverse direction
+            start, direction = (-radius, 1) if i % 2 == 0 else (radius, -1)
+            for step in steps:
+                waypoints.append(_point(x=start + direction * step, y=y, z=altitude))
 
         return waypoints
 
@@ -330,7 +368,7 @@ class MissionPlannerNode(Node):
             angle = (i * 2 * math.pi) / num_points
             x = radius * math.cos(angle)
             y = radius * math.sin(angle)
-            waypoints.append(Point(x=x, y=y, z=altitude))
+            waypoints.append(_point(x=x, y=y, z=altitude))
 
         return waypoints
 
@@ -348,12 +386,12 @@ class MissionPlannerNode(Node):
                 angle = (i * 2 * math.pi) / num_sides
                 x = radius * math.cos(angle)
                 y = radius * math.sin(angle)
-                waypoints.append(Point(x=x, y=y, z=altitude))
+                waypoints.append(_point(x=x, y=y, z=altitude))
         else:
             # Use provided vertices
             for vertex in vertices:
                 waypoints.append(
-                    Point(x=vertex.get("x", 0), y=vertex.get("y", 0), z=altitude)
+                    _point(x=vertex.get("x", 0), y=vertex.get("y", 0), z=altitude)
                 )
             # Close the polygon
             if len(waypoints) > 0:
