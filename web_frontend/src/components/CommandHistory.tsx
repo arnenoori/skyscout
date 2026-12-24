@@ -28,7 +28,7 @@ export function CommandHistory() {
               .reverse()
               .map((cmd) => (
                 <div key={cmd.id} className="p-2 rounded-md bg-muted/50">
-                  <p className="text-sm">{cmd.text}</p>
+                  <p className="text-sm [overflow-wrap:anywhere]">{cmd.text}</p>
                   <p className="text-xs text-muted-foreground">
                     {cmd.sentAt.toLocaleTimeString()}
                   </p>

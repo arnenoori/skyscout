@@ -71,7 +71,9 @@ export function MissionStatus() {
 
               <div>
                 <p className="text-sm text-muted-foreground">Target</p>
-                <p className="text-sm">{missionPlan.target_description}</p>
+                <p className="text-sm [overflow-wrap:anywhere]">
+                  {missionPlan.target_description}
+                </p>
               </div>
 
               <div>
