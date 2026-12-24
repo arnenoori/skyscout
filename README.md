@@ -73,6 +73,7 @@ npm run lint
 npm run typecheck
 npm run format:check
 npm run knip
+npm test
 npm run doctor
 npm run audit
 npm run build
@@ -137,7 +138,7 @@ colcon test-result --verbose
 
 CI runs three jobs:
 
-- Web quality gates: npm install, ESLint, TypeScript, Prettier, Knip, React Doctor, npm audit, Next build
+- Web quality gates: npm install, ESLint, TypeScript, Prettier, Knip, unit tests, React Doctor, npm audit, Next build
 - Python checks: Ruff and fast unit tests
 - ROS workspace: dependency install, colcon build, linters, and a mission flown by the real nodes on the mock drone
 

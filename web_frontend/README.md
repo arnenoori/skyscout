@@ -13,7 +13,7 @@ This is the web interface for controlling the SkyScout drone system using natura
 
 ## Tech Stack
 
-- **Next.js 15**: React framework with App Router
+- **Next.js 16**: React framework with App Router
 - **shadcn/ui**: Modern UI components built on Radix UI
 - **Tailwind CSS**: Utility-first CSS framework
 - **roslib.js**: WebSocket connection to ROS2 via rosbridge
@@ -41,7 +41,7 @@ The app will be available at http://localhost:3000
 
 ## ROS2 Connection
 
-The frontend connects to ROS2 via rosbridge WebSocket on `ws://localhost:9090`.
+The frontend connects to ROS2 via rosbridge WebSocket on `ws://localhost:9090`. If no server answers, it flies a simulated drone inside the page.
 
 Make sure rosbridge is running:
 
@@ -59,6 +59,7 @@ The frontend subscribes to:
 - `/navigation/status` - Flight mode and status
 - `/mission_status` - Mission execution state
 - `/mission_plan` - Current mission plan
+- `/navigation/waypoint` - Waypoints, drawn on the map
 
 The frontend publishes to:
 
