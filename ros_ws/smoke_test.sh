@@ -14,8 +14,19 @@ for node in command_interface llm_agent mission_planner navigation_bridge; do
 done
 
 # The waypoint only goes out after planning, arming and a real takeoff.
-timeout 60 ros2 topic echo --once /navigation/waypoint geometry_msgs/msg/Point &
+timeout 120 ros2 topic echo --once /navigation/waypoint geometry_msgs/msg/Point &
 WAYPOINT=$!
-timeout 30 ros2 topic pub --once -w 1 /web_command std_msgs/msg/String "data: Count cars"
-wait $WAYPOINT || { echo "No waypoint after 60 s"; exit 1; }
+
+# A node can be up before ROS has connected it to the others. A sentence sent in
+# that moment is lost, so send it again if no plan comes back.
+for attempt in 1 2 3; do
+    timeout 20 ros2 topic echo --once /mission_plan std_msgs/msg/String &
+    PLAN=$!
+    sleep 3 # lets the line above start listening
+    timeout 30 ros2 topic pub --once -w 1 /web_command std_msgs/msg/String "data: Count cars"
+    wait $PLAN && break
+    echo "No plan after attempt $attempt"
+done
+
+wait $WAYPOINT || { echo "No waypoint after 120 s"; exit 1; }
 echo "The mock drone took off and is flying the pattern"
