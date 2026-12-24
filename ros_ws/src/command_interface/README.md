@@ -1,22 +1,5 @@
-# Command Interface
+# command_interface
 
-ROS2 node that receives natural language commands from the web interface and forwards them to the LLM agent.
+Sorts everything the dashboard sends on `/web_command`: the emergency stop, commands for the simulator, and sentences for the language model.
 
-## Overview
-
-Acts as the gateway between the web UI (via rosbridge) and the ROS2 system.
-
-## Topics
-
-**Subscribers:**
-- `/web_command` (std_msgs/String) - Raw commands from web UI
-- `/emergency_stop` (std_msgs/Bool) - Emergency stop trigger
-
-**Publishers:**
-- `/natural_language_command` (std_msgs/String) - Validated commands
-
-## Usage
-
-```bash
-ros2 run command_interface command_interface_node
-```
+[What it accepts](../../../docs/API_REFERENCE.md#what-web_command-accepts)

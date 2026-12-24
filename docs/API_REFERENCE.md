@@ -1,243 +1,108 @@
-# API Reference
+# API reference
 
-Quick reference for SkyScout's ROS2 interfaces and web APIs.
+Every ROS topic, service and message format in SkyScout. The dashboard has no HTTP API of its own: it talks to these through rosbridge.
 
-## ROS2 Topics
+## Topics
 
-### Command Interface
-- `/web_command` (std_msgs/String) - Commands from web UI
-- `/natural_language_command` (std_msgs/String) - Validated commands to LLM
-- `/emergency_stop` (std_msgs/Bool) - Emergency stop trigger
+| Topic | Type | From | To |
+|---|---|---|---|
+| `/web_command` | `std_msgs/String` | dashboard | command_interface |
+| `/natural_language_command` | `std_msgs/String` (JSON) | command_interface | llm_agent |
+| `/emergency_stop` | `std_msgs/Float64` (time) | command_interface | mission_planner, navigation_bridge |
+| `/mission_plan` | `std_msgs/String` (JSON) | llm_agent | mission_planner, dashboard |
+| `/mission_status` | `std_msgs/String` (JSON) | mission_planner | dashboard |
+| `/navigation/start_mission` | `std_msgs/Float64` (time) | mission_planner | navigation_bridge |
+| `/navigation/arm` | `std_msgs/Bool` | mission_planner | navigation_bridge |
+| `/navigation/takeoff` | `std_msgs/Float32` (metres) | mission_planner | navigation_bridge |
+| `/navigation/waypoint` | `geometry_msgs/Point` | mission_planner | navigation_bridge, dashboard |
+| `/navigation/land` | `std_msgs/Bool` | mission_planner | navigation_bridge |
+| `/navigation/rtl` | `std_msgs/Bool` | nothing yet | navigation_bridge |
+| `/navigation/simulate` | `std_msgs/String` | command_interface | navigation_bridge |
+| `/navigation/current_position` | `geometry_msgs/Point`, 10 Hz | navigation_bridge | llm_agent, mission_planner, dashboard |
+| `/navigation/battery_level` | `std_msgs/Float32` (percent), 10 Hz | navigation_bridge | llm_agent, dashboard |
+| `/navigation/armed` | `std_msgs/Bool`, 10 Hz | navigation_bridge | dashboard |
+| `/navigation/status` | `std_msgs/String` (JSON) | navigation_bridge | mission_planner, dashboard |
+| `/camera/image_raw` | `sensor_msgs/Image` | a camera driver, not included | perception |
+| `/detected_objects` | `vision_msgs/Detection2DArray` | perception | mission_planner |
 
-### Mission Planning
-- `/mission_plan` (std_msgs/String) - JSON mission plans from LLM
-- `/mission_status` (std_msgs/String) - Current mission state and progress
-- `/mission_template` (std_msgs/String) - Available mission templates
+Positions are metres from home: `x` east, `y` north, `z` up. `x` is [not quite true to scale](ARCHITECTURE.md#limits).
 
-### Perception
-- `/camera/image_raw` (sensor_msgs/Image) - Raw camera feed
-- `/detected_objects` (vision_msgs/Detection2DArray) - Detected objects with bounding boxes
+## What `/web_command` accepts
 
-### Navigation
-- `/navigation/waypoint` (geometry_msgs/Point) - Target waypoints
-- `/navigation/current_position` (geometry_msgs/Point) - Drone position
-- `/navigation/battery_level` (std_msgs/Float32) - Battery percentage
-- `/navigation/status` (std_msgs/String) - Flight status updates
-- `/navigation/arm` (std_msgs/Bool) - Arm/disarm command
-- `/navigation/takeoff` (std_msgs/Float32) - Takeoff to altitude
-- `/navigation/land` (std_msgs/Bool) - Land command
-- `/navigation/rtl` (std_msgs/Bool) - Return to launch
+- `EMERGENCY STOP`, in any case, goes to `/emergency_stop` and never to the language model.
+- `SIMULATE:BATTERY:<percent>`, `SIMULATE:GPS:LOST` and `SIMULATE:OBSTACLE:AHEAD` change the mock drone. `SIMULATE:WIND:STRONG` is accepted but does nothing yet.
+- Anything else is a sentence for the language model.
 
-### Weather & Safety
-- `/weather/current` (std_msgs/String) - Current weather conditions
-- `/safety/geofence_violation` (std_msgs/Bool) - Geofence breach alert
-- `/safety/battery_warning` (std_msgs/Bool) - Low battery warning
+## Emergency stop
 
-## ROS2 Services
+`command_interface` stamps every sentence and every stop with the time, on one clock that never repeats or runs back. The sentence's time travels with its plan as `sent_at`.
 
-### System Control
-- `/set_connection_mode` (std_srvs/SetBool) - Toggle mock/real drone mode
-- `/get_system_status` (custom_msgs/GetSystemStatus) - Get system health
-- `/cancel_mission` (std_srvs/Trigger) - Cancel active mission
+- A stop ends the mission and lands the drone where it is. The bridge then refuses to arm, take off or fly to a waypoint.
+- The planner ignores a plan whose sentence is older than the last stop.
+- When the planner accepts a plan it passes the sentence's time on as `/navigation/start_mission`. The bridge checks it too, and flies again only for a sentence newer than the stop.
 
-### Mission Services
-- `/get_mission_templates` (custom_msgs/GetTemplates) - List available templates
-- `/validate_mission` (custom_msgs/ValidateMission) - Pre-flight validation
+So a slow answer to an old sentence cannot take off, whatever order the messages arrive in. After a stop, send sentences through `/web_command`: a plan without `sent_at` is refused.
 
-## Mission Plan Schema
+## Service
+
+`/set_connection_mode` (`std_srvs/SetBool`): `true` asks for the mock drone, `false` for a real one. `false` is refused with `success: false`, because there is no real connection yet.
+
+## Mission plan
 
 ```json
 {
-  "mission_type": "search|inspect|count|map|delivery|patrol|survey|emergency|follow",
-  "target_description": "string - what to look for or do",
-  "flight_pattern": "grid|spiral|perimeter|waypoints|zigzag|circle|polygon",
+  "command": "Look for a red car",
+  "sent_at": 1798107444.2,
+  "mission_type": "search",
+  "target_description": "red car",
+  "flight_pattern": "spiral",
   "parameters": {
-    "altitude": 10-120,  // meters
-    "speed": 1-10,       // m/s
+    "altitude": 50,
+    "speed": 8,
     "coverage_area": {
-      "center": {"lat": 0.0, "lon": 0.0},
-      "radius": 50-500,  // meters
-      "vertices": [      // optional, for polygon pattern
-        {"x": 0, "y": 0},
-        {"x": 100, "y": 0},
-        {"x": 100, "y": 100},
-        {"x": 0, "y": 100}
-      ]
+      "center": { "lat": 0, "lon": 0 },
+      "radius": 200,
+      "vertices": []
     }
   },
   "safety": {
-    "geofence": {
-      "max_altitude": 120,     // meters
-      "max_distance": 500      // meters from home
-    },
-    "rtl_battery_threshold": 20,  // percentage
-    "weather_check": true,         // enable weather safety
-    "max_wind_speed": 10.0        // m/s
+    "geofence": { "max_altitude": 120, "max_distance": 500 },
+    "rtl_battery_threshold": 20,
+    "weather_check": true,
+    "max_wind_speed": 10
   }
 }
 ```
 
-## Mission Types
+| Field | Allowed |
+|---|---|
+| `command` | the sentence as typed, for the dashboard. The planner does not use it |
+| `sent_at` | when the sentence was sent, in seconds |
+| `mission_type` | search, inspect, count, map, delivery, patrol, survey, emergency, follow |
+| `flight_pattern` | grid, spiral, perimeter, waypoints, zigzag, circle, polygon |
+| `altitude` | 10 to 120 m |
+| `speed` | 1 to 10 m/s |
+| `radius` | 1 to 500 m |
+| `vertices` | corners in metres, used by polygon only |
+| `rtl_battery_threshold` | 10 to 50 % |
 
-| Type | Description | Typical Pattern | Use Case |
-|------|-------------|----------------|----------|
-| search | Find objects/people | grid, spiral, zigzag | Missing person, lost items |
-| inspect | Detailed examination | circle, perimeter | Infrastructure check |
-| count | Enumerate objects | grid, zigzag | Inventory, crowd size |
-| map | Area overview | grid, polygon | Terrain survey |
-| delivery | Transport items | waypoints | Package delivery |
-| patrol | Security monitoring | perimeter, polygon | Boundary watch |
-| survey | Agricultural analysis | zigzag, grid | Crop health |
-| emergency | Rapid response | waypoints | Medical, disaster |
-| follow | Track target | dynamic | Moving object |
+Not used yet: `speed`, `center` and everything under `safety` are checked or stored, but nothing flies by them. The mock drone always flies at 5 m/s around home with [its own limits](ARCHITECTURE.md#limits). `waypoints` is a single point above home.
 
-## Flight Patterns
+## Mission status
 
-| Pattern | Description | Parameters | Best For |
-|---------|-------------|------------|----------|
-| grid | Back-and-forth rows | spacing | Systematic coverage |
-| spiral | Expanding from center | turns | Uncertain location |
-| perimeter | Boundary following | offset | Edge inspection |
-| waypoints | Point-to-point | coordinates | Known locations |
-| zigzag | Tight coverage | spacing | Large areas |
-| circle | Orbit target | radius | 360° inspection |
-| polygon | Custom shape | vertices | Irregular areas |
+`{"state": "EXECUTING", "message": "Flying to waypoint 3 of 20"}`
 
-## Web API Endpoints
+IDLE is the state before the first mission. States then run PLANNING, ARMING, TAKEOFF, EXECUTING, LANDING, COMPLETED. COMPLETED comes with a count, such as "Landed. Reached 20 of 20 waypoints". ABORTED means the mission ended early, and the message says why.
 
-### Health & Status
-- `GET /api/health` - System health check
-- `GET /api/status` - Detailed system status
-- `GET /api/weather` - Current weather conditions
+## Navigation status
 
-### Mission Control
-- `POST /api/command` - Submit natural language command
-- `GET /api/mission/status` - Current mission status
-- `POST /api/mission/cancel` - Cancel active mission
-- `GET /api/mission/templates` - List available templates
-- `POST /api/mission/validate` - Pre-validate mission plan
+Each message has an `action`:
 
-### Real-time Communication
-- `GET /ws` - WebSocket connection for real-time updates
+- `armed`, `disarmed`, `arm_failed`, `disarm_failed`
+- `takeoff_initiated`, `takeoff_complete`, `takeoff_failed`
+- `waypoint_accepted`, `waypoint_reached`, `waypoint_rejected`, each with the waypoint's `position`. The exception is a waypoint refused because of an emergency stop, which has only a `reason`
+- `landing_initiated`, `rtl_initiated`, `emergency_stop`
+- `mode_change`, with `mode`: MANUAL, GUIDED, LAND or RTL
+- `simulation`, with `scenario` and `value`
 
-## WebSocket Events
-
-### Client → Server
-```javascript
-// Send command
-{
-  "type": "command",
-  "data": {
-    "text": "Find all red cars",
-    "priority": "normal|high|emergency"
-  }
-}
-
-// Emergency stop
-{
-  "type": "emergency_stop"
-}
-
-// Request status
-{
-  "type": "status_request"
-}
-```
-
-### Server → Client
-```javascript
-// Mission update
-{
-  "type": "mission_update",
-  "data": {
-    "state": "PLANNING|EXECUTING|COMPLETED",
-    "progress": 0.75,
-    "message": "Searching sector 3 of 4"
-  }
-}
-
-// Detection event
-{
-  "type": "detection",
-  "data": {
-    "object": "red car",
-    "confidence": 0.92,
-    "location": {"x": 10.5, "y": -20.3},
-    "timestamp": "2024-01-15T10:30:00Z"
-  }
-}
-
-// Telemetry update
-{
-  "type": "telemetry",
-  "data": {
-    "position": {"x": 0, "y": 0, "z": 50},
-    "battery": 85,
-    "gps_fix": "3D",
-    "flight_mode": "AUTO"
-  }
-}
-
-// Weather alert
-{
-  "type": "weather_alert",
-  "data": {
-    "wind_speed": 12.5,
-    "safe_to_fly": false,
-    "message": "Wind speed exceeds safety limit"
-  }
-}
-```
-
-## Error Codes
-
-| Code | Description | Recovery Action |
-|------|-------------|-----------------|
-| 1001 | Invalid command format | Check command syntax |
-| 1002 | LLM API error | Retry or use fallback |
-| 2001 | Mission validation failed | Adjust parameters |
-| 2002 | Weather unsafe | Wait or override |
-| 3001 | GPS signal lost | RTL activated |
-| 3002 | Low battery | RTL activated |
-| 3003 | Geofence violation | Return to safe area |
-| 4001 | Camera failure | Mission abort |
-| 4002 | Object detection error | Continue with warning |
-
-## Configuration Files
-
-### Mission Templates (`mission_templates.yaml`)
-```yaml
-quick_search:
-  mission_type: search
-  flight_pattern: spiral
-  altitude: 50
-  speed: 8
-  radius: 200
-  rtl_battery: 30
-
-building_inspection:
-  mission_type: inspect
-  flight_pattern: circle
-  altitude: 30
-  speed: 3
-  radius: 50
-  rtl_battery: 25
-```
-
-### Safety Parameters (`safety_config.yaml`)
-```yaml
-weather:
-  max_wind_speed: 10.0  # m/s
-  min_visibility: 3.0   # km
-  max_rain: 2.5        # mm/hour
-
-battery:
-  critical_level: 15   # %
-  warning_level: 25    # %
-  rtl_threshold: 20    # %
-
-geofence:
-  max_altitude: 120    # meters
-  max_distance: 500    # meters
-  home_radius: 5       # meters
-```
+Failed and rejected actions carry a `reason`. `arm_rejected` and `takeoff_rejected` mean the emergency stop is on.

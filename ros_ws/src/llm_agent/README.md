@@ -1,29 +1,9 @@
-# LLM Agent
+# llm_agent
 
-Interfaces with cloud LLMs (OpenAI/Gemini) to convert natural language commands into structured mission plans.
+Turns a sentence into a checked mission plan with OpenAI or Gemini.
 
-## Overview
+It reads `OPENAI_API_KEY` or `GEMINI_API_KEY`. The `llm_provider` parameter picks `openai` (default) or `gemini`, and `api_key` overrides the key from the environment. Without a key, or when the answer fails the checks, it publishes a fixed grid search instead.
 
-Takes natural language input and generates JSON mission plans that the drone can execute.
-
-## Configuration
-
-Set API keys via environment variables:
-```bash
-export OPENAI_API_KEY="your-key"
-# or
-export GEMINI_API_KEY="your-key"
-```
-
-## Topics
-
-**Subscribers:**
-- `/natural_language_command` (std_msgs/String) - Commands to process
-
-**Publishers:**
-- `/mission_plan` (std_msgs/String) - JSON mission plans
-
-## Parameters
-
-- `llm_provider` - "openai" or "gemini" (default: "openai")
-- `api_key` - Override environment variable
+- `llm_client.py`: the prompt, the two clients and the plan checks
+- `mission_templates.py` and `weather_client.py`: written, but [not used yet](../../../docs/ARCHITECTURE.md#not-built)
+- `try_llm.py`: sends five sentences to the live model
