@@ -21,8 +21,8 @@ This is the web interface for controlling the SkyScout drone system using natura
 
 ## Prerequisites
 
-1. ROS2 Iron installed and sourced
-2. rosbridge_suite installed: `sudo apt install ros-iron-rosbridge-suite`
+1. ROS2 Jazzy installed and sourced
+2. rosbridge_suite installed: `sudo apt install ros-jazzy-rosbridge-suite`
 3. Node.js 18+ and npm
 
 ## Installation
